@@ -35,13 +35,7 @@ const GUIDE_STEPS = [
   }
 ];
 
-export const OnboardingModal = ({
-  visible,
-  onDone
-}: {
-  visible: boolean;
-  onDone: () => void;
-}) => {
+export const OnboardingModal = ({ visible, onDone }: { visible: boolean; onDone: () => void }) => {
   const [step, setStep] = useState(0);
   const current = GUIDE_STEPS[step];
   const isLast = step === GUIDE_STEPS.length - 1;
@@ -54,7 +48,7 @@ export const OnboardingModal = ({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
       <View style={ob.overlay}>
-        <View style={ob.cardOuter}>
+        <View style={[ob.cardOuter, HEISEI.shadow]}>
           <View style={ob.cardInner}>
             <View style={ob.topRow}>
               <View style={ob.stepBadge}>
@@ -80,12 +74,7 @@ export const OnboardingModal = ({
 
             <View style={ob.btnRow}>
               {step > 0 && (
-                <CandyButton
-                  tone="cream"
-                  label="上一步"
-                  style={{ flex: 1 }}
-                  onPress={() => setStep(s => s - 1)}
-                />
+                <CandyButton tone="cream" label="上一步" style={{ flex: 1 }} onPress={() => setStep(s => s - 1)} />
               )}
               <CandyButton
                 tone={isLast ? 'melon' : 'yellow'}
@@ -103,89 +92,19 @@ export const OnboardingModal = ({
 };
 
 const ob = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(46, 98, 115, 0.52)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 22
-  },
-  cardOuter: {
-    width: '100%',
-    maxWidth: 360,
-    position: 'relative',
-    ...HEISEI.shadow
-  },
-  cardInner: {
-    margin: PX,
-    borderRadius: 10,
-    backgroundColor: HEISEI.colors.cream,
-    padding: 22,
-    alignItems: 'center'
-  },
-  topRow: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16
-  },
-  stepBadge: {
-    backgroundColor: HEISEI.colors.sky,
-    borderRadius: HEISEI.radius.pill,
-    borderWidth: 1.5,
-    borderColor: HEISEI.colors.border,
-    paddingHorizontal: 11,
-    paddingVertical: 4
-  },
+  overlay: { flex: 1, backgroundColor: 'rgba(46, 98, 115, 0.52)', justifyContent: 'center', alignItems: 'center', padding: 22 },
+  cardOuter: { width: '100%', maxWidth: 360, position: 'relative' },
+  cardInner: { margin: PX, borderRadius: 10, backgroundColor: HEISEI.colors.cream, padding: 22, alignItems: 'center' },
+  topRow: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  stepBadge: { backgroundColor: HEISEI.colors.sky, borderRadius: HEISEI.radius.pill, borderWidth: 1.5, borderColor: HEISEI.colors.border, paddingHorizontal: 11, paddingVertical: 4 },
   stepBadgeTxt: { fontSize: 11, fontWeight: '800', color: HEISEI.colors.text, letterSpacing: 1 },
   skipBtn: { paddingVertical: 4, paddingHorizontal: 8 },
   skipTxt: { fontSize: 12, fontWeight: '700', color: HEISEI.colors.textMuted },
-  iconCircle: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    borderWidth: 3,
-    borderColor: HEISEI.colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-    ...HEISEI.shadow
-  },
-  title: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: HEISEI.colors.text,
-    textAlign: 'center',
-    marginBottom: 10
-  },
-  desc: {
-    fontSize: 13,
-    lineHeight: 21,
-    fontWeight: '600',
-    color: HEISEI.colors.textMuted,
-    textAlign: 'center',
-    minHeight: 66
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    gap: 7,
-    marginTop: 14,
-    marginBottom: 20
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#D2E4E9'
-  },
-  dotActive: {
-    width: 22,
-    backgroundColor: HEISEI.colors.text
-  },
-  btnRow: {
-    width: '100%',
-    flexDirection: 'row',
-    gap: 10
-  }
+  iconCircle: { width: 82, height: 82, borderRadius: 41, borderWidth: 3, borderColor: HEISEI.colors.border, alignItems: 'center', justifyContent: 'center', marginBottom: 16, ...HEISEI.shadow },
+  title: { fontSize: 19, fontWeight: '800', color: HEISEI.colors.text, textAlign: 'center', marginBottom: 10 },
+  desc: { fontSize: 13, lineHeight: 21, fontWeight: '600', color: HEISEI.colors.textMuted, textAlign: 'center', minHeight: 66 },
+  dotsRow: { flexDirection: 'row', gap: 7, marginTop: 14, marginBottom: 20 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#D2E4E9' },
+  dotActive: { width: 22, backgroundColor: HEISEI.colors.text },
+  btnRow: { width: '100%', flexDirection: 'row', gap: 10 }
 });

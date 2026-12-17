@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Animated, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { HEISEI, Product, TempKey } from '../theme';
+import { OraclePaperModal } from './HeiseiUI';
 
 const OCCASIONS = [
   { val: 'work', label: '上班通勤' },
@@ -60,9 +61,7 @@ const LUCKS = [
 const STICK_NUMS = ['第壹番', '第柒番', '第拾參番', '第貳拾壹番'];
 
 export const DailyOmikuji = ({
-  cosmetics,
-  onOpenProduct,
-  onGoAdd
+  cosmetics, onOpenProduct, onGoAdd
 }: {
   cosmetics: Product[];
   onOpenProduct: (p: Product) => void;
@@ -126,12 +125,7 @@ export const DailyOmikuji = ({
         .filter((x): x is Product => Boolean(x))
         .slice(0, 3);
 
-      setResult({
-        ...luckObj,
-        contextTag: `${occLabel} / ${tempLabel}`,
-        outfit: OUTFITS[temp],
-        makeup: picked
-      });
+      setResult({ ...luckObj, contextTag: `${occLabel} / ${tempLabel}`, outfit: OUTFITS[temp], makeup: picked });
       setStage('paper');
     }, 1850);
   };
@@ -156,24 +150,18 @@ export const DailyOmikuji = ({
             <View style={{ position: 'absolute', left: 10, top: 14, width: 5, height: 5, borderRadius: 3, backgroundColor: '#F2A2B4' }} />
             <View style={{ position: 'absolute', right: 10, top: 13, width: 5, height: 5, borderRadius: 3, backgroundColor: '#9ED670' }} />
           </View>
-
           <Animated.View style={[om.eggTopWrap, { transform: [{ rotate: lidRotate }, { translateX: lidX }, { translateY: lidY }] }]}>
             <View style={om.eggTopShell}>
               <View style={[om.shellSpot, { top: 14, left: 22, width: 8, height: 8, backgroundColor: '#E9F7EC' }]} />
               <View style={[om.shellSpot, { top: 20, right: 20, width: 6, height: 6, backgroundColor: '#FDE5D0' }]} />
             </View>
             <View style={om.zigRow}>
-              {[0, 1, 2, 3, 4].map(i => (
-                <View key={i} style={[om.toothDown, i % 2 === 1 && { marginTop: -3 }]} />
-              ))}
+              {[0, 1, 2, 3, 4].map(i => <View key={i} style={[om.toothDown, i % 2 === 1 && { marginTop: -3 }]} />)}
             </View>
           </Animated.View>
-
           <View style={om.eggBotWrap}>
             <View style={[om.zigRow, { zIndex: 2, marginBottom: -6 }]}>
-              {[0, 1, 2, 3, 4].map(i => (
-                <View key={i} style={[om.toothUp, i % 2 === 0 && { marginTop: -2 }]} />
-              ))}
+              {[0, 1, 2, 3, 4].map(i => <View key={i} style={[om.toothUp, i % 2 === 0 && { marginTop: -2 }]} />)}
             </View>
             <View style={om.eggBotShell}>
               <View style={[om.shellSpot, { top: 18, left: 16, width: 9, height: 9, backgroundColor: '#FDE5D0' }]} />
@@ -182,15 +170,13 @@ export const DailyOmikuji = ({
             </View>
           </View>
         </View>
-
-        <View style={om.eggBtnLabel}>
-          <Text style={om.eggBtnLabelTxt}>妝容籤</Text>
-        </View>
+        <View style={om.eggBtnLabel}><Text style={om.eggBtnLabelTxt}>妝容籤</Text></View>
       </Pressable>
 
-      <Modal visible={stage !== 'closed'} transparent animationType="fade" onRequestClose={() => setStage('closed')}>
+      {/* 條件選擇與搖籤動畫 */}
+      <Modal visible={stage === 'select' || stage === 'shake'} transparent animationType="fade" onRequestClose={() => setStage('closed')}>
         <View style={om.overlay}>
-          {stage === 'select' && (
+          {stage === 'select' ? (
             <View style={om.selectCard}>
               <View style={om.selectHeader}>
                 <Text style={om.selectTitle}>設定今日條件</Text>
@@ -198,7 +184,6 @@ export const DailyOmikuji = ({
                   <Text style={om.closeBtnTxt}>取消</Text>
                 </Pressable>
               </View>
-
               <Text style={om.sectionLabel}>今天要去哪裡</Text>
               <View style={om.chipGroup}>
                 {OCCASIONS.map(o => (
@@ -207,7 +192,6 @@ export const DailyOmikuji = ({
                   </Pressable>
                 ))}
               </View>
-
               <Text style={om.sectionLabel}>今天體感溫度</Text>
               <View style={om.chipGroup}>
                 {TEMPS.map(t => (
@@ -216,14 +200,9 @@ export const DailyOmikuji = ({
                   </Pressable>
                 ))}
               </View>
-
-              <Pressable onPress={handleDraw} style={om.confirmBtn}>
-                <Text style={om.confirmBtnTxt}>開始求籤</Text>
-              </Pressable>
+              <Pressable onPress={handleDraw} style={om.confirmBtn}><Text style={om.confirmBtnTxt}>開始求籤</Text></Pressable>
             </View>
-          )}
-
-          {stage === 'shake' && (
+          ) : (
             <View style={{ alignItems: 'center' }}>
               <View style={om.boxWrapper}>
                 <Animated.View style={[om.woodenStick, { transform: [{ translateY: stickAnim }] }]}>
@@ -231,93 +210,90 @@ export const DailyOmikuji = ({
                 </Animated.View>
                 <Animated.View style={[om.cylinder, { transform: [{ rotate: boxRotate }, { translateY: boxY }] }]}>
                   <View style={om.cylinderTop} />
-                  <View style={om.cylinderLabel}>
-                    <Text style={om.cylinderTxt}>御{'\n'}神{'\n'}籤</Text>
-                  </View>
+                  <View style={om.cylinderLabel}><Text style={om.cylinderTxt}>御{'\n'}神{'\n'}籤</Text></View>
                 </Animated.View>
               </View>
-              <View style={om.shakerHint}>
-                <Text style={om.shakerHintTxt}>正在為你匹配今日靈感</Text>
-              </View>
-            </View>
-          )}
-
-          {stage === 'paper' && result && (
-            <View style={om.paperOuter}>
-              <View style={om.paperInner}>
-                <ScrollView showsVerticalScrollIndicator={false}>
-                  <View style={om.paperHeader}>
-                    <Text style={om.paperSub}>NOVERDUE DAILY ORACLE</Text>
-                    <Text style={om.paperLuck}>{result.luck}</Text>
-                    <View style={om.paperTag}><Text style={om.paperTagTxt}>{result.contextTag}</Text></View>
-                  </View>
-
-                  <View style={om.poemBox}><Text style={om.poemTxt}>{result.poem}</Text></View>
-
-                  <View style={{ marginBottom: 16 }}>
-                    <View style={om.blockTitleRow}>
-                      <View style={om.blockDot} />
-                      <Text style={om.blockTitle}>今日幸運穿搭色票</Text>
-                    </View>
-                    <View style={om.paletteRow}>
-                      {result.outfit.palette.map(sw => (
-                        <View key={sw.name} style={om.swatchItem}>
-                          <View style={[om.swatchCircle, { backgroundColor: sw.hex }]} />
-                          <Text style={om.swatchName}>{sw.name}</Text>
-                          <Text style={om.swatchRole}>{sw.role}</Text>
-                        </View>
-                      ))}
-                    </View>
-                    <View style={om.outfitTip}><Text style={om.outfitTipTxt}>{result.outfit.tip}</Text></View>
-                  </View>
-
-                  <View style={{ marginBottom: 16 }}>
-                    <View style={om.blockTitleRow}>
-                      <View style={om.blockDot} />
-                      <Text style={om.blockTitle}>化妝包欽點單品</Text>
-                    </View>
-                    {result.makeup.length ? (
-                      result.makeup.map(m => (
-                        <Pressable key={m.id} onPress={() => { setStage('closed'); onOpenProduct(m); }} style={om.makeupCard}>
-                          {m.photo ? (
-                            <Image source={{ uri: m.photo }} style={om.makeupPill} />
-                          ) : (
-                            <View style={[om.makeupPill, { backgroundColor: m.tone === '冷色調' ? '#E2C8FB' : '#F6B4C8', alignItems: 'center', justifyContent: 'center' }]}>
-                              <Text style={{ color: '#2E6273', fontWeight: '800', fontSize: 11 }}>{m.brand.slice(0, 2).toUpperCase()}</Text>
-                            </View>
-                          )}
-                          <View style={{ flex: 1 }}>
-                            <Text style={om.makeupCat}>今日欽點{m.category} / {m.tone}</Text>
-                            <Text style={om.makeupName}>{m.brand} {m.name}</Text>
-                            <View style={om.makeupTex}>
-                              <Text style={om.makeupTexTxt}>收納：{m.zone}{m.expiry ? ` / 效期 ${m.expiry}` : ''}</Text>
-                            </View>
-                          </View>
-                        </Pressable>
-                      ))
-                    ) : (
-                      <Pressable onPress={() => { setStage('closed'); onGoAdd(); }} style={om.emptyMakeup}>
-                        <Text style={{ color: '#5D8D9C', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
-                          目前化妝櫃裡還沒有使用中的單品{'\n'}點擊這裡前往新增第一件化妝品
-                        </Text>
-                      </Pressable>
-                    )}
-                  </View>
-
-                  <View style={om.paperActions}>
-                    <Pressable onPress={() => setStage('select')} style={om.btnSub}>
-                      <Text style={om.btnSubTxt}>重新選擇條件</Text>
-                    </Pressable>
-                    <Pressable onPress={() => setStage('closed')} style={om.btnMain}>
-                      <Text style={om.btnMainTxt}>收下今日靈感</Text>
-                    </Pressable>
-                  </View>
-                </ScrollView>
-              </View>
+              <View style={om.shakerHint}><Text style={om.shakerHintTxt}>正在為你匹配今日靈感</Text></View>
             </View>
           )}
         </View>
       </Modal>
+
+      {/* 抽籤結果（共用 OraclePaperModal） */}
+      {result && (
+        <OraclePaperModal
+          visible={stage === 'paper'}
+          onClose={() => setStage('closed')}
+          sub="NOVERDUE DAILY ORACLE"
+          title={result.luck}
+          tag={result.contextTag}
+          maxWidth={365}
+          maxHeight="90%"
+        >
+          <ScrollView showsVerticalScrollIndicator={false}>
+            <View style={om.poemBox}><Text style={om.poemTxt}>{result.poem}</Text></View>
+
+            <View style={{ marginBottom: 16 }}>
+              <View style={om.blockTitleRow}>
+                <View style={om.blockDot} />
+                <Text style={om.blockTitle}>今日幸運穿搭色票</Text>
+              </View>
+              <View style={om.paletteRow}>
+                {result.outfit.palette.map(sw => (
+                  <View key={sw.name} style={om.swatchItem}>
+                    <View style={[om.swatchCircle, { backgroundColor: sw.hex }]} />
+                    <Text style={om.swatchName}>{sw.name}</Text>
+                    <Text style={om.swatchRole}>{sw.role}</Text>
+                  </View>
+                ))}
+              </View>
+              <View style={om.outfitTip}><Text style={om.outfitTipTxt}>{result.outfit.tip}</Text></View>
+            </View>
+
+            <View style={{ marginBottom: 16 }}>
+              <View style={om.blockTitleRow}>
+                <View style={om.blockDot} />
+                <Text style={om.blockTitle}>化妝包欽點單品</Text>
+              </View>
+              {result.makeup.length ? (
+                result.makeup.map(m => (
+                  <Pressable key={m.id} onPress={() => { setStage('closed'); onOpenProduct(m); }} style={om.makeupCard}>
+                    {m.photo ? (
+                      <Image source={{ uri: m.photo }} style={om.makeupPill} />
+                    ) : (
+                      <View style={[om.makeupPill, { backgroundColor: m.tone === '冷色調' ? '#E2C8FB' : '#F6B4C8', alignItems: 'center', justifyContent: 'center' }]}>
+                        <Text style={{ color: '#2E6273', fontWeight: '800', fontSize: 11 }}>{m.brand.slice(0, 2).toUpperCase()}</Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text style={om.makeupCat}>今日欽點{m.category} / {m.tone}</Text>
+                      <Text style={om.makeupName}>{m.brand} {m.name}</Text>
+                      <View style={om.makeupTex}>
+                        <Text style={om.makeupTexTxt}>收納：{m.zone}{m.expiry ? ` / 效期 ${m.expiry}` : ''}</Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                ))
+              ) : (
+                <Pressable onPress={() => { setStage('closed'); onGoAdd(); }} style={om.emptyMakeup}>
+                  <Text style={{ color: '#5D8D9C', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+                    目前化妝櫃裡還沒有使用中的單品{'\n'}點擊這裡前往新增第一件化妝品
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            <View style={om.paperActions}>
+              <Pressable onPress={() => setStage('select')} style={om.btnSub}>
+                <Text style={om.btnSubTxt}>重新選擇條件</Text>
+              </Pressable>
+              <Pressable onPress={() => setStage('closed')} style={om.btnMain}>
+                <Text style={om.btnMainTxt}>收下今日靈感</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </OraclePaperModal>
+      )}
     </>
   );
 };
@@ -336,7 +312,6 @@ const om = StyleSheet.create({
   shellSpot: { position: 'absolute', borderRadius: 6 },
   eggBtnLabel: { backgroundColor: '#FDE5D0', borderWidth: 2, borderColor: '#FFF', paddingVertical: 5, paddingHorizontal: 16, borderRadius: 16, ...HEISEI.shadow },
   eggBtnLabelTxt: { fontSize: 14, fontWeight: '800', color: '#C77434', letterSpacing: 1 },
-
   overlay: { flex: 1, backgroundColor: 'rgba(84, 142, 154, 0.55)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   selectCard: { width: '100%', maxWidth: 375, backgroundColor: '#FFFDF7', borderRadius: 30, borderWidth: 3, borderColor: '#FFF', padding: 24, ...HEISEI.shadow },
   selectHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 },
@@ -351,7 +326,6 @@ const om = StyleSheet.create({
   chipTxtActive: { color: '#C77434' },
   confirmBtn: { width: '100%', backgroundColor: '#F6AE72', borderWidth: 2.5, borderColor: '#FFF', borderRadius: 22, padding: 14, alignItems: 'center', ...HEISEI.shadow },
   confirmBtnTxt: { color: '#FFF', fontSize: 15, fontWeight: '700' },
-
   boxWrapper: { width: 120, height: 210, alignItems: 'center', justifyContent: 'flex-end' },
   woodenStick: { position: 'absolute', top: 32, width: 18, height: 112, backgroundColor: '#FFF9EB', borderWidth: 2, borderColor: '#F0C68E', borderTopLeftRadius: 8, borderTopRightRadius: 8, alignItems: 'center', paddingTop: 10 },
   stickTxt: { fontSize: 10, fontWeight: '700', color: '#E07A8C', lineHeight: 13, textAlign: 'center' },
@@ -361,17 +335,8 @@ const om = StyleSheet.create({
   cylinderTxt: { fontWeight: '700', fontSize: 15, color: '#DF7589', lineHeight: 20, textAlign: 'center' },
   shakerHint: { backgroundColor: 'rgba(123, 194, 206, 0.88)', borderWidth: 2, borderColor: '#FFF', paddingVertical: 6, paddingHorizontal: 18, borderRadius: 20, marginTop: 22 },
   shakerHintTxt: { color: '#FFF', fontSize: 14, fontWeight: '700' },
-
-  paperOuter: { width: '100%', maxWidth: 365, maxHeight: '90%', backgroundColor: '#FFFDF7', borderRadius: 28, borderWidth: 3, borderColor: '#FFF', padding: 8, ...HEISEI.shadow },
-  paperInner: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#BCE0E6', borderRadius: 22, paddingVertical: 18, paddingHorizontal: 16, backgroundColor: 'rgba(255, 255, 255, 0.78)' },
-  paperHeader: { alignItems: 'center', borderBottomWidth: 2, borderStyle: 'dashed', borderColor: '#D3ECEF', paddingBottom: 12, marginBottom: 14 },
-  paperSub: { fontSize: 11, color: '#6BB4C1', letterSpacing: 2, fontWeight: '700' },
-  paperLuck: { fontSize: 28, fontWeight: '700', color: '#E3788B', marginVertical: 4, letterSpacing: 4 },
-  paperTag: { backgroundColor: '#E9F7EC', borderWidth: 1.5, borderColor: '#BEE5B3', paddingVertical: 3, paddingHorizontal: 12, borderRadius: 14 },
-  paperTagTxt: { color: '#5D9C4B', fontSize: 11, fontWeight: '700' },
   poemBox: { backgroundColor: '#FFF7EB', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, marginBottom: 16, borderWidth: 1.5, borderColor: '#FBE0BD' },
   poemTxt: { fontSize: 13, textAlign: 'center', lineHeight: 20, color: '#4B5B63' },
-
   blockTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
   blockDot: { width: 8, height: 8, backgroundColor: '#9ED670', borderRadius: 4 },
   blockTitle: { fontSize: 14, fontWeight: '700', color: '#5496A4' },
@@ -382,7 +347,6 @@ const om = StyleSheet.create({
   swatchRole: { fontSize: 10, color: '#7C8D96' },
   outfitTip: { backgroundColor: '#F4FAFB', paddingVertical: 9, paddingHorizontal: 12, borderRadius: 14, marginTop: 8 },
   outfitTipTxt: { fontSize: 12, lineHeight: 18, color: '#4B5B63' },
-
   makeupCard: { backgroundColor: '#FFF', borderWidth: 2, borderColor: '#FCE4EC', borderRadius: 18, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
   makeupPill: { width: 38, height: 38, borderRadius: 14, borderWidth: 2, borderColor: '#FFF', ...HEISEI.shadow },
   makeupCat: { fontSize: 10, color: '#DF7589', fontWeight: '700' },
@@ -390,7 +354,6 @@ const om = StyleSheet.create({
   makeupTex: { backgroundColor: '#EEF8EA', paddingVertical: 2, paddingHorizontal: 8, borderRadius: 8, alignSelf: 'flex-start' },
   makeupTexTxt: { fontSize: 11, color: '#6B8E5E', fontWeight: '700' },
   emptyMakeup: { backgroundColor: '#F4FAFB', borderWidth: 2, borderStyle: 'dashed', borderColor: '#BCE0E6', borderRadius: 18, padding: 14 },
-
   paperActions: { flexDirection: 'row', gap: 8, marginTop: 16 },
   btnSub: { flex: 1, padding: 11, borderRadius: 16, borderWidth: 2, borderColor: '#FFF', backgroundColor: '#E4F3F6', alignItems: 'center' },
   btnSubTxt: { fontSize: 13, fontWeight: '700', color: '#5496A4' },

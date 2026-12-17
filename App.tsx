@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, Modal, Pressable,
+  ActivityIndicator, Alert, Image, PanResponder, Pressable,
   ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -9,12 +9,12 @@ import { Ionicons } from '@expo/vector-icons';
 
 import {
   CAT_TONES, COMMUNITY_API_URL, CommunityPost, DEFAULT_CATEGORIES,
-  getDaysLeft, getTodayStr, HEISEI, PERSONA_OPTIONS, Product, PX,
+  getDaysLeft, getTodayStr, HEISEI, PERSONA_OPTIONS, Product,
   REVIEW_TAGS, Tab, Tone, TONE_BG
 } from './theme';
 import {
-  CandyButton, HeiseiBackdrop, NavGlyph, PastelCard,
-  PixelStepFrame, SearchPill, TamagotchiDevice, TamagotchiWidget
+  CandyButton, CenterModal, HeiseiBackdrop, NavGlyph, OraclePaperModal,
+  PastelCard, PixelBox, SearchPill, SheetModal, TamagotchiDevice, TamagotchiWidget
 } from './components/HeiseiUI';
 import { DailyOmikuji } from './components/DailyOmikuji';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -56,6 +56,7 @@ export default function App() {
   const [detail, setDetail] = useState<Product | null>(null);
   const [reviewTarget, setReviewTarget] = useState<Product | null>(null);
   const [localReview, setLocalReview] = useState({ rating: 5, text: '' });
+  const [selectedBadge, setSelectedBadge] = useState<any>(null);
 
   const [activeCat, setActiveCat] = useState('全部');
   const [search, setSearch] = useState('');
@@ -73,6 +74,43 @@ export default function App() {
 
   const checked = lastCheckInDate === getTodayStr();
   const getStorage = () => require('@react-native-async-storage/async-storage').default;
+
+  // 左右滑動切換子分頁手勢（強化手勢攔截）
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const swipeResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        Math.abs(g.dx) > 15 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dx) > 15 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_, g) => {
+        if (Math.abs(g.dx) < 35) return;
+        const dir = g.dx < 0 ? 1 : -1;
+        setSub(prev => {
+          const cur = tabRef.current;
+          if (cur === 'products') {
+            const list: ('all' | 'using' | 'finished')[] = ['all', 'using', 'finished'];
+            const next = Math.max(0, Math.min(list.length - 1, list.indexOf(prev.prod) + dir));
+            return { ...prev, prod: list[next] };
+          }
+          if (cur === 'stats') {
+            const list: ('badges' | 'charts')[] = ['badges', 'charts'];
+            const next = Math.max(0, Math.min(list.length - 1, list.indexOf(prev.stat) + dir));
+            return { ...prev, stat: list[next] };
+          }
+          if (cur === 'records') {
+            const list: ('mine' | 'community')[] = ['mine', 'community'];
+            const next = Math.max(0, Math.min(list.length - 1, list.indexOf(prev.rec) + dir));
+            return { ...prev, rec: list[next] };
+          }
+          return prev;
+        });
+      }
+    })
+  ).current;
 
   useEffect(() => {
     (async () => {
@@ -287,20 +325,26 @@ export default function App() {
     </Pressable>
   );
 
-  const SegmentedBar = <T extends string>({ items, current, onChange }: { items: readonly [T, string][]; current: T; onChange: (v: T) => void }) => (
-    <View style={s.seg}>
-      {items.map(([id, lbl]) => (
-        <Pressable key={id} onPress={() => onChange(id)} style={[s.segBtn, current === id && s.segOn]}>
-          <Text style={{ fontSize: 12, color: HEISEI.colors.text, fontWeight: current === id ? '800' : '600' }}>{lbl}</Text>
-        </Pressable>
-      ))}
+  // 無框滑動分頁標籤（荔枝 App 風格）
+  const FlatTabs = <T extends string>({ items, current, onChange }: { items: readonly [T, string][]; current: T; onChange: (v: T) => void }) => (
+    <View style={s.flatTabRow}>
+      {items.map(([id, lbl]) => {
+        const active = current === id;
+        return (
+          <Pressable key={id} onPress={() => onChange(id)} style={s.flatTabItem}>
+            <Text style={[s.flatTabTxt, active && s.flatTabTxtActive]}>{lbl}</Text>
+            {active && <View style={s.flatTabIndicator} />}
+          </Pressable>
+        );
+      })}
     </View>
   );
 
-  const titles: Record<Tab, string> = {
-    dashboard: 'heisei retro', products: '我的化妝櫃', stats: '使用紀錄與徽章',
-    records: '評價與靈感', profile: '我的通行證'
-  };
+  const PlusButton = () => (
+    <Pressable onPress={() => openProductForm()} style={({ pressed }) => [s.plusBtn, pressed && { transform: [{ scale: 0.94 }] }]}>
+      <Ionicons name="add" size={20} color={HEISEI.colors.text} />
+    </Pressable>
+  );
 
   return (
     <SafeAreaProvider>
@@ -308,170 +352,160 @@ export default function App() {
         <HeiseiBackdrop />
         <SafeAreaView edges={['top', 'bottom']}>
           <View style={{ height: '100%' }}>
-            <StatusBar barStyle="dark-content" backgroundColor={HEISEI.colors.bg} />
+            <StatusBar barStyle="dark-content" />
 
-            {/* 頂部標題列 */}
-            <View style={s.headerOuter}>
-              <View style={s.headerInner}>
-                <Text style={s.brand}>NOVERDUE</Text>
-                <Text style={s.headerTitle}>{titles[tab]}</Text>
-                <Pressable onPress={() => openProductForm()} style={({ pressed }) => [s.plusBtn, pressed && { transform: [{ scale: 0.94 }] }]}>
-                  <Ionicons name="add" size={20} color={HEISEI.colors.text} />
-                </Pressable>
-              </View>
-              <PixelStepFrame />
+            {/* 頂部區域：首頁為「靠左大標題＋加號」；其他頁為「無框滑動文字標籤＋加號」 */}
+            <View style={s.topBar}>
+              {tab === 'dashboard' && <Text style={s.homeTitle}>首頁</Text>}
+              {tab === 'products' && (
+                <FlatTabs
+                  items={[['all', '全部'], ['using', '使用中'], ['finished', '已空瓶']]}
+                  current={sub.prod}
+                  onChange={prod => setSub(v => ({ ...v, prod }))}
+                />
+              )}
+              {tab === 'stats' && (
+                <FlatTabs
+                  items={[['badges', '徽章'], ['charts', '統計']]}
+                  current={sub.stat}
+                  onChange={stat => setSub(v => ({ ...v, stat }))}
+                />
+              )}
+              {tab === 'records' && (
+                <FlatTabs
+                  items={[['mine', '我的'], ['community', '社群']]}
+                  current={sub.rec}
+                  onChange={rec => setSub(v => ({ ...v, rec }))}
+                />
+              )}
+              {tab === 'profile' && <Text style={s.homeTitle}>我的</Text>}
+              <PlusButton />
             </View>
 
-            <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 88 }}>
-              {/* 1. 首頁 */}
-              {tab === 'dashboard' && (
-                <>
-                  <TamagotchiWidget
-                    lv={lv} title={lvTitle} exp={exp} checked={checked}
-                    onCheckIn={() => {
-                      if (!checked) {
-                        setLastCheckInDate(getTodayStr());
-                        setBonus(b => b + 20);
-                        Alert.alert('+20 EXP', '小兔精靈餵養完成！');
-                      }
-                    }}
-                  />
-                  <View style={s.grid}>
-                    {([
-                      ['使用中', using.length, 'melon', () => { setSub(v => ({ ...v, prod: 'using' })); setTab('products'); }],
-                      ['30天到期', pending.length, 'pink', () => setModal('expiry')],
-                      ['已空瓶', finished.length, 'yellow', () => { setSub(v => ({ ...v, prod: 'finished' })); setTab('products'); }],
-                      ['平均評分', avg, 'lilac', () => setTab('records')]
-                    ] as [string, string | number, Tone, () => void][]).map(([k, v, t, onTap]) => (
-                      <Pressable key={k} onPress={onTap} style={({ pressed }) => [{ width: '48%' }, pressed && { transform: [{ scale: 0.96 }] }]}>
-                        <PastelCard tone={t} style={[s.statBox, { width: '100%' }]}>
-                          <Text style={s.sub}>{k}</Text>
-                          <Text style={s.num}>{v}</Text>
-                        </PastelCard>
-                      </Pressable>
-                    ))}
-                  </View>
-                  <DailyOmikuji cosmetics={using} onOpenProduct={setDetail} onGoAdd={() => openProductForm()} />
-                </>
-              )}
-
-              {/* 2. 我的化妝櫃 */}
-              {tab === 'products' && (
-                <>
-                  <SearchPill value={search} onChangeText={setSearch} placeholder="搜尋商品或分類..." />
-                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
-                    {([['all', '全部'], ['using', '使用中'], ['finished', '已空瓶']] as const).map(([id, lbl]) => (
-                      <Pressable key={id} onPress={() => setSub(v => ({ ...v, prod: id }))} style={[s.chipPill, sub.prod === id && s.chipPillActive]}>
-                        <Text style={[s.chipTxt, sub.prod === id && s.chipTxtActive]}>{lbl}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-
-                  <View style={s.secRow}>
-                    <Text style={s.secTitle}>✦ 我的分類</Text>
-                    <Pressable onPress={() => { setNewCol(''); setModal('addCat'); }} style={s.addCatPill}>
-                      <Text style={s.pillTxt}>+ 新增分類</Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 16 }}>
-                    {categories.map((cat, idx) => {
-                      const isSelected = activeCat === cat;
-                      return (
-                        <Pressable
-                          key={cat}
-                          onPress={() => setActiveCat(prev => (prev === cat ? '全部' : cat))}
-                          style={[s.catBox, HEISEI.shadow, isSelected && { transform: [{ translateY: -2 }] }]}
-                        >
-                          <View style={[s.catFill, { backgroundColor: isSelected ? HEISEI.colors.cream : TONE_BG[CAT_TONES[idx % CAT_TONES.length]] }]}>
-                            <Text style={s.title} numberOfLines={1}>{cat}</Text>
-                            <Text style={s.sub}>({products.filter(p => p.category === cat).length})</Text>
-                          </View>
-                          <PixelStepFrame />
+            <View style={{ flex: 1 }} {...swipeResponder.panHandlers}>
+              <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 8, paddingBottom: 88 }}>
+                {/* 1. 首頁 */}
+                {tab === 'dashboard' && (
+                  <>
+                    <TamagotchiWidget
+                      lv={lv} title={lvTitle} exp={exp} checked={checked}
+                      onCheckIn={() => {
+                        if (!checked) {
+                          setLastCheckInDate(getTodayStr());
+                          setBonus(b => b + 20);
+                          Alert.alert('+20 EXP', '小兔精靈餵養完成！');
+                        }
+                      }}
+                    />
+                    <View style={s.grid}>
+                      {([
+                        ['使用中', using.length, 'melon', () => { setSub(v => ({ ...v, prod: 'using' })); setTab('products'); }],
+                        ['30天到期', pending.length, 'pink', () => setModal('expiry')],
+                        ['已空瓶', finished.length, 'yellow', () => { setSub(v => ({ ...v, prod: 'finished' })); setTab('products'); }],
+                        ['平均評分', avg, 'lilac', () => setTab('records')]
+                      ] as [string, string | number, Tone, () => void][]).map(([k, v, t, onTap]) => (
+                        <Pressable key={k} onPress={onTap} style={({ pressed }) => [{ width: '48%' }, pressed && { transform: [{ scale: 0.96 }] }]}>
+                          <PastelCard tone={t} style={[s.statBox, { width: '100%' }]}>
+                            <Text style={s.sub}>{k}</Text>
+                            <Text style={s.num}>{v}</Text>
+                          </PastelCard>
                         </Pressable>
-                      );
-                    })}
-                  </View>
+                      ))}
+                    </View>
+                    <DailyOmikuji cosmetics={using} onOpenProduct={setDetail} onGoAdd={() => openProductForm()} />
+                  </>
+                )}
 
-                  <View style={s.secRow}>
-                    <Text style={s.secTitle}>✦ {activeCat === '全部' ? '全部單品' : activeCat}</Text>
-                    {activeCat !== '全部' && <Pressable onPress={() => setActiveCat('全部')}><Text style={s.sub}>查看全部</Text></Pressable>}
-                  </View>
+                {/* 2. 我的化妝櫃 */}
+                {tab === 'products' && (
+                  <>
+                    <SearchPill value={search} onChangeText={setSearch} placeholder="搜尋商品或分類..." />
 
-                  {visibleProducts.length ? (
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 }}>
-                      {visibleProducts.map(p => {
-                        const isFinished = p.status === 'finished';
-                        const isSoon = !isFinished && getDaysLeft(p.expiry) <= 30;
+                    <View style={s.secRow}>
+                      <Text style={s.secTitle}>✦ 我的分類</Text>
+                      <Pressable onPress={() => { setNewCol(''); setModal('addCat'); }} style={s.addCatPill}>
+                        <Text style={s.pillTxt}>+ 新增分類</Text>
+                      </Pressable>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 16 }}>
+                      {categories.map((cat, idx) => {
+                        const isSelected = activeCat === cat;
                         return (
-                          <Pressable key={p.id} onPress={() => setDetail(p)} style={s.prodCard}>
-                            <View style={s.prodImgBox}>
-                              {p.photo ? <Image source={{ uri: p.photo }} style={{ width: '100%', height: '100%' }} /> : (
-                                <View style={[s.prodInitialBox, { backgroundColor: p.tone === '冷色調' ? HEISEI.colors.lilac : HEISEI.colors.melon }]}>
-                                  <Text style={s.title}>{p.brand.slice(0, 2).toUpperCase() || 'HR'}</Text>
-                                </View>
-                              )}
-                              <Pressable
-                                onPress={e => { e.stopPropagation?.(); setProducts(prev => prev.map(x => (x.id === p.id ? { ...x, liked: !x.liked } : x))); }}
-                                style={s.favCircle}
-                              >
-                                <Ionicons name={p.liked ? 'heart' : 'heart-outline'} size={14} color={p.liked ? HEISEI.colors.danger : HEISEI.colors.text} />
-                              </Pressable>
-                            </View>
-                            <Text style={s.sub} numberOfLines={1}>{p.brand} / {p.category}</Text>
-                            <Text style={[s.title, { marginVertical: 3 }]} numberOfLines={1}>{p.name}</Text>
-                            <View style={s.row}>
-                              <Text style={s.txt}>{p.zone}</Text>
-                              <View style={[s.statusPill, isFinished && { backgroundColor: HEISEI.colors.yellow }, isSoon && { backgroundColor: HEISEI.colors.pink }]}>
-                                <Text style={s.pillTxt}>{isFinished ? '已空瓶' : (p.expiry || '使用中')}</Text>
-                              </View>
-                            </View>
+                          <Pressable
+                            key={cat}
+                            onPress={() => setActiveCat(prev => (prev === cat ? '全部' : cat))}
+                            style={[{ width: '31.6%' }, isSelected && { transform: [{ translateY: -2 }] }]}
+                          >
+                            <PixelBox innerStyle={[s.catFill, { backgroundColor: isSelected ? HEISEI.colors.cream : TONE_BG[CAT_TONES[idx % CAT_TONES.length]] }]}>
+                              <Text style={s.title} numberOfLines={1}>{cat}</Text>
+                              <Text style={s.sub}>({products.filter(p => p.category === cat).length})</Text>
+                            </PixelBox>
                           </Pressable>
                         );
                       })}
                     </View>
-                  ) : (
-                    <PastelCard style={s.box}><Text style={[s.muted, { textAlign: 'center', paddingVertical: 14 }]}>尚無符合條件的商品，點擊右上角 + 新增單品</Text></PastelCard>
-                  )}
-                </>
-              )}
 
-              {/* 3. 使用紀錄與徽章 */}
-              {tab === 'stats' && (
-                <>
-                  <SegmentedBar
-                    items={[['badges', `幸運成就徽章 (${unlocked}/${badges.length})`], ['charts', '使用紀錄分析']]}
-                    current={sub.stat}
-                    onChange={stat => setSub({ ...sub, stat })}
-                  />
-                  {sub.stat === 'badges' ? (
-                    <View style={s.grid}>
-                      {badges.map(b =>
-                        b.isUnlocked ? (
-                          <Pressable
-                            key={b.name}
-                            onPress={() => Alert.alert(`已解鎖：${b.name}`, `達成條件：${b.desc}`)}
-                            style={({ pressed }) => [s.unlockedTamaSlot, pressed && { transform: [{ scale: 0.95 }] }]}
-                          >
-                            <TamagotchiDevice tone={b.tone} animal={b.animal} scale={1.42} />
-                            <View style={s.unlockedNamePill}>
-                              <Text style={s.title}>{b.name}</Text>
-                            </View>
-                          </Pressable>
-                        ) : (
-                          <PastelCard key={b.name} tone="cream" style={[s.statBox, { opacity: 0.78 }]}>
-                            <View style={s.row}>
-                              <TamagotchiDevice tone={b.tone} animal={b.animal} scale={0.44} dim />
-                              <View style={s.statusPill}>
-                                <Text style={s.pillTxt}>{`${Math.min(b.value, b.target)}/${b.target}`}</Text>
+                    <View style={s.secRow}>
+                      <Text style={s.secTitle}>✦ {activeCat === '全部' ? '全部單品' : activeCat}</Text>
+                      {activeCat !== '全部' && <Pressable onPress={() => setActiveCat('全部')}><Text style={s.sub}>查看全部</Text></Pressable>}
+                    </View>
+
+                    {visibleProducts.length ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 }}>
+                        {visibleProducts.map(p => {
+                          const isFinished = p.status === 'finished';
+                          const isSoon = !isFinished && getDaysLeft(p.expiry) <= 30;
+                          return (
+                            <Pressable key={p.id} onPress={() => setDetail(p)} style={s.prodCard}>
+                              <View style={s.prodImgBox}>
+                                {p.photo ? <Image source={{ uri: p.photo }} style={{ width: '100%', height: '100%' }} /> : (
+                                  <View style={[s.prodInitialBox, { backgroundColor: p.tone === '冷色調' ? HEISEI.colors.lilac : HEISEI.colors.melon }]}>
+                                    <Text style={s.title}>{p.brand.slice(0, 2).toUpperCase() || 'HR'}</Text>
+                                  </View>
+                                )}
+                                <Pressable
+                                  onPress={e => { e.stopPropagation?.(); setProducts(prev => prev.map(x => (x.id === p.id ? { ...x, liked: !x.liked } : x))); }}
+                                  style={s.favCircle}
+                                >
+                                  <Ionicons name={p.liked ? 'heart' : 'heart-outline'} size={14} color={p.liked ? HEISEI.colors.danger : HEISEI.colors.text} />
+                                </Pressable>
                               </View>
-                            </View>
-                            <Text style={[s.title, { marginTop: 8 }]}>{b.name}</Text>
-                            <Text style={[s.sub, { marginTop: 3, minHeight: 28 }]}>{b.desc}</Text>
-                            <View style={s.barTrack}><View style={[s.barFill, { width: `${b.progress}%`, backgroundColor: '#D2E4E9' }]} /></View>
-                          </PastelCard>
-                        )
-                      )}
+                              <Text style={s.sub} numberOfLines={1}>{p.brand} / {p.category}</Text>
+                              <Text style={[s.title, { marginVertical: 3 }]} numberOfLines={1}>{p.name}</Text>
+                              <View style={s.row}>
+                                <Text style={s.txt}>{p.zone}</Text>
+                                <View style={[s.statusPill, isFinished && { backgroundColor: HEISEI.colors.yellow }, isSoon && { backgroundColor: HEISEI.colors.pink }]}>
+                                  <Text style={s.pillTxt}>{isFinished ? '已空瓶' : (p.expiry || '使用中')}</Text>
+                                </View>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : (
+                      <PastelCard style={s.box}><Text style={[s.muted, { textAlign: 'center', paddingVertical: 14 }]}>尚無符合條件的商品，點擊右上角 + 新增單品</Text></PastelCard>
+                    )}
+                  </>
+                )}
+
+                {/* 3. 使用紀錄與徽章 */}
+                {tab === 'stats' && (
+                  sub.stat === 'badges' ? (
+                    <View style={s.grid}>
+                      {badges.map(b => (
+                        <Pressable
+                          key={b.name}
+                          onPress={() => setSelectedBadge(b)}
+                          style={({ pressed }) => [
+                            s.badgeSlot,
+                            { opacity: b.isUnlocked ? 1 : 0.35 },
+                            pressed && { transform: [{ scale: 0.94 }] }
+                          ]}
+                        >
+                          <TamagotchiDevice tone={b.tone} animal={b.animal} scale={b.isUnlocked ? 1.05 : 0.85} dim={!b.isUnlocked} />
+                        </Pressable>
+                      ))}
                     </View>
                   ) : (
                     <>
@@ -490,19 +524,12 @@ export default function App() {
                         <PastelCard style={s.box}><Text style={s.muted}>尚未有空瓶紀錄，可在商品詳細資料中標記空瓶</Text></PastelCard>
                       )}
                     </>
-                  )}
-                </>
-              )}
+                  )
+                )}
 
-              {/* 4. 評價與靈感 */}
-              {tab === 'records' && (
-                <>
-                  <SegmentedBar
-                    items={[['mine', '我的商品評價'], ['community', '匿名實測牆']]}
-                    current={sub.rec}
-                    onChange={rec => setSub({ ...sub, rec })}
-                  />
-                  {sub.rec === 'mine' ? (
+                {/* 4. 評價與靈感 */}
+                {tab === 'records' && (
+                  sub.rec === 'mine' ? (
                     <>
                       <Text style={[s.secTitle, { marginBottom: 8 }]}>已評價與空瓶單品（點擊編輯評價）</Text>
                       {products.filter(p => p.status === 'finished' || !!p.rating || !!p.review).length ? (
@@ -590,349 +617,292 @@ export default function App() {
                         </PastelCard>
                       )}
                     </>
-                  )}
-                </>
-              )}
+                  )
+                )}
 
-              {/* 5. 我的通行證 */}
-              {tab === 'profile' && (!auth.logged ? (
-                <PastelCard style={{ padding: 20, marginTop: 4 }}>
-                  <View style={{ alignItems: 'center', marginBottom: 18 }}>
-                    <Text style={{ fontSize: 22, fontWeight: '800', letterSpacing: 2, color: HEISEI.colors.text }}>NOVERDUE</Text>
-                    <Text style={[s.sub, { marginTop: 6, textAlign: 'center' }]}>登入開啟雲端化妝櫃與 30 天到期自動寄信提醒</Text>
-                  </View>
-                  {auth.isReg && <TextInput value={auth.name} onChangeText={v => setAuth({ ...auth, name: v })} placeholder="顯示暱稱" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginBottom: 10 }]} />}
-                  <TextInput value={auth.email} onChangeText={v => setAuth({ ...auth, email: v })} placeholder="Gmail 信箱" placeholderTextColor={HEISEI.colors.textMuted} keyboardType="email-address" autoCapitalize="none" style={[s.input, { marginBottom: 10 }]} />
-                  <TextInput value={auth.pass} onChangeText={v => setAuth({ ...auth, pass: v })} placeholder="密碼（至少 4 碼）" placeholderTextColor={HEISEI.colors.textMuted} secureTextEntry style={s.input} />
-                  <CandyButton tone="melon" label={auth.isReg ? '註冊並登入' : '登入帳號'} style={{ marginTop: 14 }} onPress={() => handleLogin()} />
-                  <CandyButton tone="cream" label="透過 Apple 帳號繼續" style={{ marginTop: 12, marginBottom: 8 }} onPress={() => handleLogin('Apple')} />
-                  <CandyButton tone="pink" label="透過 Google 帳號繼續" onPress={() => handleLogin('Google')} />
-                  <Pressable onPress={() => setAuth({ ...auth, isReg: !auth.isReg })} style={{ marginTop: 18, alignItems: 'center' }}>
-                    <Text style={s.sub}>{auth.isReg ? '已經有帳號了？立即登入' : '還沒有帳號嗎？註冊新帳號'}</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setShowOnboarding(true)}
-                    style={{ marginTop: 14, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: HEISEI.colors.glassBlue, borderWidth: 1.5, borderColor: HEISEI.colors.border, borderRadius: HEISEI.radius.pill, paddingHorizontal: 14, paddingVertical: 6 }}
-                  >
-                    <Ionicons name="help-circle-outline" size={14} color={HEISEI.colors.text} />
-                    <Text style={s.pillTxt}>重新觀看新手引導</Text>
-                  </Pressable>
-                </PastelCard>
-              ) : (
-                <>
-                  <PastelCard tone="yellow" style={{ padding: 16, marginBottom: 14 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                      <View style={[s.avatarCircle, { width: 56, height: 56, backgroundColor: HEISEI.colors.cream }]}>
-                        <Text style={{ color: HEISEI.colors.text, fontSize: 18, fontWeight: '800' }}>{auth.name.slice(0, 2).toUpperCase()}</Text>
-                      </View>
-                      <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-around' }}>
-                        {([[products.length, '單品'], [finished.length, '空瓶'], [unlocked, '徽章']] as [number, string][]).map(([n, l]) => (
-                          <View key={l} style={{ alignItems: 'center' }}>
-                            <Text style={{ color: HEISEI.colors.text, fontSize: 20, fontWeight: '800' }}>{n}</Text>
-                            <Text style={s.sub}>{l}</Text>
-                          </View>
-                        ))}
-                      </View>
+                {/* 5. 我的通行證 */}
+                {tab === 'profile' && (!auth.logged ? (
+                  <PastelCard style={{ padding: 20, marginTop: 4 }}>
+                    <View style={{ alignItems: 'center', marginBottom: 18 }}>
+                      <Text style={{ fontSize: 22, fontWeight: '800', letterSpacing: 2, color: HEISEI.colors.text }}>NOVERDUE</Text>
+                      <Text style={[s.sub, { marginTop: 6, textAlign: 'center' }]}>登入開啟雲端化妝櫃與 30 天到期自動寄信提醒</Text>
                     </View>
-                    <Text style={[s.title, { fontSize: 16, marginTop: 12 }]}>{auth.name}</Text>
-                    <Text style={s.sub}>{auth.email} / Lv.{lv} {lvTitle}</Text>
-                  </PastelCard>
-
-                  <PastelCard style={s.box}>
-                    {([
-                      ['立即同步化妝櫃至雲端', () => syncBackend('/api/sync')],
-                      ['發送 30 天到期提醒測試信', () => syncBackend('/api/test-notify')],
-                      ['匯出備份 JSON', () => Share.share({ message: JSON.stringify({ email: auth.email, products, collections, categories }) })],
-                      ['重新觀看新手引導', () => setShowOnboarding(true)],
-                      [`設定後端伺服器 IP（目前 ${auth.api}）`, () => setAuth({ ...auth, showApi: !auth.showApi })]
-                    ] as [string, () => void][]).map(([label, action], i) => (
-                      <Pressable key={label} style={s.aiRow} onPress={action}>
-                        <Text style={i === 4 ? s.sub : s.txt}>{label}</Text>
-                      </Pressable>
-                    ))}
-                    {auth.showApi && <TextInput value={auth.api} onChangeText={v => setAuth({ ...auth, api: v })} placeholder="http://192.168.1.100:3000" placeholderTextColor={HEISEI.colors.textMuted} autoCapitalize="none" style={[s.input, { marginTop: 8 }]} />}
-                    <Pressable style={[s.aiRow, { borderBottomWidth: 0 }]} onPress={() => setAuth({ ...auth, logged: false })}>
-                      <Text style={{ color: HEISEI.colors.danger, fontSize: 13, fontWeight: '800' }}>登出帳號</Text>
+                    {auth.isReg && <TextInput value={auth.name} onChangeText={v => setAuth({ ...auth, name: v })} placeholder="顯示暱稱" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginBottom: 10 }]} />}
+                    <TextInput value={auth.email} onChangeText={v => setAuth({ ...auth, email: v })} placeholder="Gmail 信箱" placeholderTextColor={HEISEI.colors.textMuted} keyboardType="email-address" autoCapitalize="none" style={[s.input, { marginBottom: 10 }]} />
+                    <TextInput value={auth.pass} onChangeText={v => setAuth({ ...auth, pass: v })} placeholder="密碼（至少 4 碼）" placeholderTextColor={HEISEI.colors.textMuted} secureTextEntry style={s.input} />
+                    <CandyButton tone="melon" label={auth.isReg ? '註冊並登入' : '登入帳號'} style={{ marginTop: 14 }} onPress={() => handleLogin()} />
+                    <CandyButton tone="cream" label="透過 Apple 帳號繼續" style={{ marginTop: 12, marginBottom: 8 }} onPress={() => handleLogin('Apple')} />
+                    <CandyButton tone="pink" label="透過 Google 帳號繼續" onPress={() => handleLogin('Google')} />
+                    <Pressable onPress={() => setAuth({ ...auth, isReg: !auth.isReg })} style={{ marginTop: 18, alignItems: 'center' }}>
+                      <Text style={s.sub}>{auth.isReg ? '已經有帳號了？立即登入' : '還沒有帳號嗎？註冊新帳號'}</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setShowOnboarding(true)}
+                      style={{ marginTop: 14, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: HEISEI.colors.glassBlue, borderWidth: 1.5, borderColor: HEISEI.colors.border, borderRadius: HEISEI.radius.pill, paddingHorizontal: 14, paddingVertical: 6 }}
+                    >
+                      <Ionicons name="help-circle-outline" size={14} color={HEISEI.colors.text} />
+                      <Text style={s.pillTxt}>重新觀看新手引導</Text>
                     </Pressable>
                   </PastelCard>
-                </>
-              ))}
-            </ScrollView>
+                ) : (
+                  <>
+                    <PastelCard tone="yellow" style={{ padding: 16, marginBottom: 14 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                        <View style={[s.avatarCircle, { width: 56, height: 56, backgroundColor: HEISEI.colors.cream }]}>
+                          <Text style={{ color: HEISEI.colors.text, fontSize: 18, fontWeight: '800' }}>{auth.name.slice(0, 2).toUpperCase()}</Text>
+                        </View>
+                        <View style={{ flex: 1, flexDirection: 'row', justifyContent: 'space-around' }}>
+                          {([[products.length, '單品'], [finished.length, '空瓶'], [unlocked, '徽章']] as [number, string][]).map(([n, l]) => (
+                            <View key={l} style={{ alignItems: 'center' }}>
+                              <Text style={{ color: HEISEI.colors.text, fontSize: 20, fontWeight: '800' }}>{n}</Text>
+                              <Text style={s.sub}>{l}</Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                      <Text style={[s.title, { fontSize: 16, marginTop: 12 }]}>{auth.name}</Text>
+                      <Text style={s.sub}>{auth.email} / Lv.{lv} {lvTitle}</Text>
+                    </PastelCard>
+
+                    <PastelCard style={s.box}>
+                      {([
+                        ['立即同步化妝櫃至雲端', () => syncBackend('/api/sync')],
+                        ['發送 30 天到期提醒測試信', () => syncBackend('/api/test-notify')],
+                        ['匯出備份 JSON', () => Share.share({ message: JSON.stringify({ email: auth.email, products, collections, categories }) })],
+                        ['重新觀看新手引導', () => setShowOnboarding(true)],
+                        [`設定後端伺服器 IP（目前 ${auth.api}）`, () => setAuth({ ...auth, showApi: !auth.showApi })]
+                      ] as [string, () => void][]).map(([label, action], i) => (
+                        <Pressable key={label} style={s.aiRow} onPress={action}>
+                          <Text style={i === 4 ? s.sub : s.txt}>{label}</Text>
+                        </Pressable>
+                      ))}
+                      {auth.showApi && <TextInput value={auth.api} onChangeText={v => setAuth({ ...auth, api: v })} placeholder="http://192.168.1.100:3000" placeholderTextColor={HEISEI.colors.textMuted} autoCapitalize="none" style={[s.input, { marginTop: 8 }]} />}
+                      <Pressable style={[s.aiRow, { borderBottomWidth: 0 }]} onPress={() => setAuth({ ...auth, logged: false })}>
+                        <Text style={{ color: HEISEI.colors.danger, fontSize: 13, fontWeight: '800' }}>登出帳號</Text>
+                      </Pressable>
+                    </PastelCard>
+                  </>
+                ))}
+              </ScrollView>
+            </View>
 
             {/* 底部導覽列 */}
-            <View style={s.navDockOuter}>
-              <View style={s.navDockInner}>
-                {(['dashboard', 'products', 'stats', 'records', 'profile'] as Tab[]).map(id => (
-                  <Pressable key={id} onPress={() => setTab(id)} style={[s.navItem, tab === id && s.navItemActive]}>
-                    <NavGlyph id={id} active={tab === id} />
-                  </Pressable>
-                ))}
-              </View>
-              <PixelStepFrame />
-            </View>
+            <PixelBox style={s.navDockOuter} innerStyle={s.navDockInner}>
+              {(['dashboard', 'products', 'stats', 'records', 'profile'] as Tab[]).map(id => (
+                <Pressable key={id} onPress={() => setTab(id)} style={[s.navItem, tab === id && s.navItemActive]}>
+                  <NavGlyph id={id} active={tab === id} />
+                </Pressable>
+              ))}
+            </PixelBox>
           </View>
 
           {/* 彈窗 A：新增 / 編輯商品 */}
-          <Modal visible={modal === 'productForm'} transparent animationType="slide" onRequestClose={() => setModal('none')}>
-            <View style={s.overlay}>
-              <View style={s.quickSheet}>
-                <View style={s.grabber} />
-                <View style={s.row}>
-                  <Text style={s.h1}>✦ {editingId ? '編輯商品' : '新增商品'}</Text>
-                  <Pressable onPress={() => setModal('none')} style={s.closeBtn}><Text style={s.sub}>關閉</Text></Pressable>
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
-                  <Pressable
-                    onPress={() => Alert.alert('加入商品照片', '請選擇照片來源', [
-                      { text: '相機拍照', onPress: () => capturePhoto('camera') },
-                      { text: '從相簿選擇', onPress: () => capturePhoto('library') },
-                      { text: '取消', style: 'cancel' }
-                    ])}
-                    style={s.photoDrop}
-                  >
-                    {form.photo ? <Image source={{ uri: form.photo }} style={{ width: '100%', height: '100%' }} /> : (
-                      <View style={{ alignItems: 'center' }}>
-                        <Ionicons name="camera-outline" size={24} color={HEISEI.colors.text} />
-                        <Text style={[s.sub, { marginTop: 4 }]}>上傳照片</Text>
-                      </View>
-                    )}
-                  </Pressable>
-                  <View style={{ flex: 1, gap: 8 }}>
-                    <TextInput value={form.brand} onChangeText={v => setForm({ ...form, brand: v })} placeholder="品牌（如 CHANEL）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
-                    <TextInput value={form.name} onChangeText={v => setForm({ ...form, name: v })} placeholder="商品名稱..." placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
-                    <TextInput value={form.expiry} onChangeText={v => setForm({ ...form, expiry: v })} placeholder="效期 YYYY-MM-DD（選填）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
+          <SheetModal visible={modal === 'productForm'} onClose={() => setModal('none')} title={`✦ ${editingId ? '編輯商品' : '新增商品'}`}>
+            <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
+              <Pressable
+                onPress={() => Alert.alert('加入商品照片', '請選擇照片來源', [
+                  { text: '相機拍照', onPress: () => capturePhoto('camera') },
+                  { text: '從相簿選擇', onPress: () => capturePhoto('library') },
+                  { text: '取消', style: 'cancel' }
+                ])}
+                style={s.photoDrop}
+              >
+                {form.photo ? <Image source={{ uri: form.photo }} style={{ width: '100%', height: '100%' }} /> : (
+                  <View style={{ alignItems: 'center' }}>
+                    <Ionicons name="camera-outline" size={24} color={HEISEI.colors.text} />
+                    <Text style={[s.sub, { marginTop: 4 }]}>上傳照片</Text>
                   </View>
-                </View>
-
-                <TextInput value={form.notes} onChangeText={v => setForm({ ...form, notes: v })} placeholder="備註（選填）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginTop: 8, paddingVertical: 9 }]} />
-
-                <Text style={s.secLabel}>選擇分類</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  {categories.map(c => (
-                    <Pressable key={c} onPress={() => setForm({ ...form, category: c })} style={[s.chip, form.category === c && s.chipOn]}>
-                      <Text style={s.pillTxt}>{c}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  {(['A區', 'B區', 'C區'] as const).map(z => (
-                    <Pressable key={z} onPress={() => setForm({ ...form, zone: z })} style={[s.chip, form.zone === z && s.chipOn]}><Text style={s.pillTxt}>{z}</Text></Pressable>
-                  ))}
-                  {(['暖色調', '冷色調'] as const).map(t => (
-                    <Pressable key={t} onPress={() => setForm({ ...form, tone: t })} style={[s.chip, form.tone === t && s.chipOn]}><Text style={s.pillTxt}>{t}</Text></Pressable>
-                  ))}
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
-                  <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
-                  <Pressable onPress={saveProduct} style={s.btnConfirm}><Text style={[s.title, { color: HEISEI.colors.cream }]}>儲存</Text></Pressable>
-                </View>
+                )}
+              </Pressable>
+              <View style={{ flex: 1, gap: 8 }}>
+                <TextInput value={form.brand} onChangeText={v => setForm({ ...form, brand: v })} placeholder="品牌（如 CHANEL）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
+                <TextInput value={form.name} onChangeText={v => setForm({ ...form, name: v })} placeholder="商品名稱..." placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
+                <TextInput value={form.expiry} onChangeText={v => setForm({ ...form, expiry: v })} placeholder="效期 YYYY-MM-DD（選填）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { paddingVertical: 9 }]} />
               </View>
             </View>
-          </Modal>
+            <TextInput value={form.notes} onChangeText={v => setForm({ ...form, notes: v })} placeholder="備註（選填）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginTop: 8, paddingVertical: 9 }]} />
+            <Text style={s.secLabel}>選擇分類</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {categories.map(c => (
+                <Pressable key={c} onPress={() => setForm({ ...form, category: c })} style={[s.chip, form.category === c && s.chipOn]}>
+                  <Text style={s.pillTxt}>{c}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+              {(['A區', 'B區', 'C區'] as const).map(z => (
+                <Pressable key={z} onPress={() => setForm({ ...form, zone: z })} style={[s.chip, form.zone === z && s.chipOn]}><Text style={s.pillTxt}>{z}</Text></Pressable>
+              ))}
+              {(['暖色調', '冷色調'] as const).map(t => (
+                <Pressable key={t} onPress={() => setForm({ ...form, tone: t })} style={[s.chip, form.tone === t && s.chipOn]}><Text style={s.pillTxt}>{t}</Text></Pressable>
+              ))}
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+              <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
+              <Pressable onPress={saveProduct} style={s.btnConfirm}><Text style={[s.title, { color: HEISEI.colors.cream }]}>儲存</Text></Pressable>
+            </View>
+          </SheetModal>
 
           {/* 彈窗 B：發表匿名實測評論 */}
-          <Modal visible={modal === 'community'} transparent animationType="slide" onRequestClose={() => setModal('none')}>
-            <View style={s.overlay}>
-              <View style={[s.quickSheet, { maxHeight: '88%' }]}>
-                <View style={s.grabber} />
-                <View style={s.row}>
-                  <Text style={s.h1}>✦ 發表匿名實測評論</Text>
-                  <Pressable onPress={() => setModal('none')} style={s.closeBtn}><Text style={s.sub}>關閉</Text></Pressable>
-                </View>
-
-                <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 8 }}>
-                  <Text style={s.secLabel}>1. 選擇要評論的化妝櫃單品</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
-                    {products.map(p => {
-                      const isSel = commForm.productId === p.id;
-                      return (
-                        <Pressable
-                          key={p.id}
-                          onPress={() => setCommForm(f => ({ ...f, productId: p.id }))}
-                          style={[s.selectProdChip, isSel && { backgroundColor: HEISEI.colors.ink, borderColor: HEISEI.colors.ink }]}
-                        >
-                          <Text style={[s.sub, isSel && { color: HEISEI.colors.cream }]}>{p.category}</Text>
-                          <Text style={[s.title, isSel && { color: HEISEI.colors.cream }]} numberOfLines={1}>{p.brand} {p.name}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-
-                  <Text style={s.secLabel}>2. 設定匿名身分（Dcard 風格）</Text>
-                  <TextInput
-                    value={commForm.anonName}
-                    onChangeText={v => setCommForm(f => ({ ...f, anonName: v }))}
-                    placeholder="自訂匿名暱稱（留空則顯示「匿名美妝控」）"
-                    placeholderTextColor={HEISEI.colors.textMuted}
-                    style={[s.input, { marginBottom: 8 }]}
-                  />
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {PERSONA_OPTIONS.map(p => (
-                      <Pressable key={p} onPress={() => setCommForm(f => ({ ...f, persona: p }))} style={[s.chip, commForm.persona === p && { backgroundColor: HEISEI.colors.pink }]}>
-                        <Text style={s.pillTxt}>{p}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-
-                  <Text style={s.secLabel}>3. 整體推薦星級（{commForm.rating} / 5 星）</Text>
-                  <View style={{ flexDirection: 'row', gap: 10, marginBottom: 6 }}>
-                    {[1, 2, 3, 4, 5].map(n => (
-                      <Pressable key={n} onPress={() => setCommForm(f => ({ ...f, rating: n }))} style={[s.starSquircle, n <= commForm.rating && { backgroundColor: HEISEI.colors.yellow }]}>
-                        <Ionicons name={n <= commForm.rating ? 'star' : 'star-outline'} size={20} color={n <= commForm.rating ? '#D99E1E' : HEISEI.colors.textMuted} />
-                      </Pressable>
-                    ))}
-                  </View>
-
-                  <Text style={s.secLabel}>4. 選擇實測感受標籤（可多選）</Text>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {REVIEW_TAGS.map(tag => {
-                      const active = commForm.tags.includes(tag);
-                      return (
-                        <Pressable
-                          key={tag}
-                          onPress={() => setCommForm(f => ({ ...f, tags: active ? f.tags.filter(t => t !== tag) : [...f.tags, tag] }))}
-                          style={[s.chip, active && { backgroundColor: HEISEI.colors.sky }]}
-                        >
-                          <Text style={s.pillTxt}>#{tag}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <Text style={s.secLabel}>5. 撰寫總評論心得</Text>
-                  <TextInput
-                    value={commForm.text}
-                    onChangeText={v => setCommForm(f => ({ ...f, text: v }))}
-                    placeholder="分享質地、持妝度、顯色度或是否會回購..."
-                    placeholderTextColor={HEISEI.colors.textMuted}
-                    multiline
-                    numberOfLines={4}
-                    textAlignVertical="top"
-                    style={[s.input, { minHeight: 92 }]}
-                  />
-
-                  <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 10 }}>
-                    <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
-                    <Pressable onPress={handlePublishReview} disabled={commState.submitting} style={[s.btnConfirm, commState.submitting && { opacity: 0.6 }]}>
-                      <Text style={[s.title, { color: HEISEI.colors.cream }]}>{commState.submitting ? '發佈中...' : '送出匿名評論'}</Text>
+          <SheetModal visible={modal === 'community'} onClose={() => setModal('none')} title="✦ 發表匿名實測評論" maxHeight="88%">
+            <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 8 }}>
+              <Text style={s.secLabel}>1. 選擇要評論的化妝櫃單品</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
+                {products.map(p => {
+                  const isSel = commForm.productId === p.id;
+                  return (
+                    <Pressable key={p.id} onPress={() => setCommForm(f => ({ ...f, productId: p.id }))} style={[s.selectProdChip, isSel && { backgroundColor: HEISEI.colors.ink, borderColor: HEISEI.colors.ink }]}>
+                      <Text style={[s.sub, isSel && { color: HEISEI.colors.cream }]}>{p.category}</Text>
+                      <Text style={[s.title, isSel && { color: HEISEI.colors.cream }]} numberOfLines={1}>{p.brand} {p.name}</Text>
                     </Pressable>
-                  </View>
-                </ScrollView>
+                  );
+                })}
+              </ScrollView>
+              <Text style={s.secLabel}>2. 設定匿名身分（Dcard 風格）</Text>
+              <TextInput value={commForm.anonName} onChangeText={v => setCommForm(f => ({ ...f, anonName: v }))} placeholder="自訂匿名暱稱（留空則顯示「匿名美妝控」）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginBottom: 8 }]} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {PERSONA_OPTIONS.map(p => (
+                  <Pressable key={p} onPress={() => setCommForm(f => ({ ...f, persona: p }))} style={[s.chip, commForm.persona === p && { backgroundColor: HEISEI.colors.pink }]}>
+                    <Text style={s.pillTxt}>{p}</Text>
+                  </Pressable>
+                ))}
               </View>
-            </View>
-          </Modal>
+              <Text style={s.secLabel}>3. 整體推薦星級（{commForm.rating} / 5 星）</Text>
+              <View style={{ flexDirection: 'row', gap: 10, marginBottom: 6 }}>
+                {[1, 2, 3, 4, 5].map(n => (
+                  <Pressable key={n} onPress={() => setCommForm(f => ({ ...f, rating: n }))} style={[s.starSquircle, n <= commForm.rating && { backgroundColor: HEISEI.colors.yellow }]}>
+                    <Ionicons name={n <= commForm.rating ? 'star' : 'star-outline'} size={20} color={n <= commForm.rating ? '#D99E1E' : HEISEI.colors.textMuted} />
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={s.secLabel}>4. 選擇實測感受標籤（可多選）</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {REVIEW_TAGS.map(tag => {
+                  const active = commForm.tags.includes(tag);
+                  return (
+                    <Pressable key={tag} onPress={() => setCommForm(f => ({ ...f, tags: active ? f.tags.filter(t => t !== tag) : [...f.tags, tag] }))} style={[s.chip, active && { backgroundColor: HEISEI.colors.sky }]}>
+                      <Text style={s.pillTxt}>#{tag}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={s.secLabel}>5. 撰寫總評論心得</Text>
+              <TextInput value={commForm.text} onChangeText={v => setCommForm(f => ({ ...f, text: v }))} placeholder="分享質地、持妝度、顯色度或是否會回購..." placeholderTextColor={HEISEI.colors.textMuted} multiline numberOfLines={4} textAlignVertical="top" style={[s.input, { minHeight: 92 }]} />
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 10 }}>
+                <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
+                <Pressable onPress={handlePublishReview} disabled={commState.submitting} style={[s.btnConfirm, commState.submitting && { opacity: 0.6 }]}>
+                  <Text style={[s.title, { color: HEISEI.colors.cream }]}>{commState.submitting ? '發佈中...' : '送出匿名評論'}</Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </SheetModal>
 
           {/* 彈窗 C：新增分類 */}
-          <Modal visible={modal === 'addCat'} transparent animationType="fade" onRequestClose={() => setModal('none')}>
-            <View style={s.centerOverlay}>
-              <View style={s.centerCard}>
-                <View style={s.row}>
-                  <Text style={s.h1}>新增商品分類</Text>
-                  <Pressable onPress={() => setModal('none')} style={s.closeBtn}><Text style={s.sub}>取消</Text></Pressable>
-                </View>
-                <TextInput value={newCol} onChangeText={setNewCol} placeholder="輸入分類名稱（例如：香氛、防曬）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginVertical: 14 }]} />
-                <CandyButton tone="melon" label="確認新增" onPress={() => {
-                  const t = newCol.trim();
-                  if (!t) return;
-                  if (!categories.includes(t)) setCategories([...categories, t]);
-                  if (!collections.includes(t)) setCollections([...collections, t]);
-                  setActiveCat(t);
-                  setModal('none');
-                }} />
-              </View>
-            </View>
-          </Modal>
+          <CenterModal visible={modal === 'addCat'} onClose={() => setModal('none')} title="新增商品分類" rightLabel="取消">
+            <TextInput value={newCol} onChangeText={setNewCol} placeholder="輸入分類名稱（例如：香氛、防曬）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginVertical: 14 }]} />
+            <CandyButton tone="melon" label="確認新增" onPress={() => {
+              const t = newCol.trim();
+              if (!t) return;
+              if (!categories.includes(t)) setCategories([...categories, t]);
+              if (!collections.includes(t)) setCollections([...collections, t]);
+              setActiveCat(t);
+              setModal('none');
+            }} />
+          </CenterModal>
 
           {/* 彈窗 D：30天內到期提醒 */}
-          <Modal visible={modal === 'expiry'} transparent animationType="fade" onRequestClose={() => setModal('none')}>
-            <View style={s.centerOverlay}>
-              <View style={s.centerCard}>
-                <View style={s.row}>
-                  <Text style={s.h1}>30天內到期 ({pending.length})</Text>
-                  <Pressable onPress={() => setModal('none')} style={s.closeBtn}><Text style={s.sub}>關閉</Text></Pressable>
-                </View>
-                <ScrollView style={{ maxHeight: 300, marginVertical: 12 }}>
-                  {pending.length ? pending.map(p => (
-                    <Pressable key={p.id} onPress={() => { setModal('none'); setDetail(p); }} style={[s.prodTagBox, { marginBottom: 8 }]}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.sub}>{getDaysLeft(p.expiry) < 0 ? `已過期 ${Math.abs(getDaysLeft(p.expiry))} 天` : `剩餘 ${getDaysLeft(p.expiry)} 天`} · {p.zone}</Text>
-                        <Text style={s.title}>{p.brand} {p.name}</Text>
-                      </View>
-                      <Text style={{ color: HEISEI.colors.danger, fontSize: 11, fontWeight: '800' }}>{p.expiry}</Text>
-                    </Pressable>
-                  )) : (
-                    <Text style={[s.muted, { textAlign: 'center', paddingVertical: 20 }]}>目前無 30 天內即將過期的商品</Text>
-                  )}
-                </ScrollView>
-                <CandyButton tone="melon" label="我知道了" onPress={() => setModal('none')} />
-              </View>
-            </View>
-          </Modal>
+          <CenterModal visible={modal === 'expiry'} onClose={() => setModal('none')} title={`30天內到期 (${pending.length})`}>
+            <ScrollView style={{ maxHeight: 300, marginVertical: 12 }}>
+              {pending.length ? pending.map(p => (
+                <Pressable key={p.id} onPress={() => { setModal('none'); setDetail(p); }} style={[s.prodTagBox, { marginBottom: 8 }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.sub}>{getDaysLeft(p.expiry) < 0 ? `已過期 ${Math.abs(getDaysLeft(p.expiry))} 天` : `剩餘 ${getDaysLeft(p.expiry)} 天`} · {p.zone}</Text>
+                    <Text style={s.title}>{p.brand} {p.name}</Text>
+                  </View>
+                  <Text style={{ color: HEISEI.colors.danger, fontSize: 11, fontWeight: '800' }}>{p.expiry}</Text>
+                </Pressable>
+              )) : (
+                <Text style={[s.muted, { textAlign: 'center', paddingVertical: 20 }]}>目前無 30 天內即將過期的商品</Text>
+              )}
+            </ScrollView>
+            <CandyButton tone="melon" label="我知道了" onPress={() => setModal('none')} />
+          </CenterModal>
 
           {/* 彈窗 E：商品詳情 */}
-          <Modal visible={!!detail} transparent animationType="slide" onRequestClose={() => setDetail(null)}>
-            <View style={s.overlay}>
-              <View style={[s.quickSheet, { backgroundColor: HEISEI.colors.bgSoft }]}>
-                {detail && (
-                  <>
-                    <View style={s.row}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={s.brand}>{detail.brand} / {detail.zone}</Text>
-                        <Text style={s.h1}>{detail.name}</Text>
-                      </View>
-                      <CandyButton small tone="pink" label="關閉" onPress={() => setDetail(null)} />
-                    </View>
-                    {!!detail.photo && (
-                      <View style={[s.photoFrame, { width: '100%', height: 150, marginVertical: 10 }]}>
-                        <Image source={{ uri: detail.photo }} style={{ width: '100%', height: '100%' }} />
-                      </View>
-                    )}
-                    <View style={[s.grid, { marginTop: 10 }]}>
-                      {([['分類', detail.category], ['色調', detail.tone], ['效期', detail.expiry || '無期限'], ['狀態', detail.status === 'finished' ? '已空瓶' : '使用中']] as [string, string][]).map(([k, v]) => (
-                        <View key={k} style={s.specItem}><Text style={s.sub}>{k}</Text><Text style={s.txt}>{v}</Text></View>
-                      ))}
-                    </View>
-                    {!!detail.notes && <Text style={[s.sub, { marginBottom: 8 }]}>備註：{detail.notes}</Text>}
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                      <CandyButton small tone="sky" label="編輯" onPress={() => { const t = detail; setDetail(null); openProductForm(t); }} />
-                      <CandyButton small tone="yellow" label="心得" onPress={() => { setReviewTarget(detail); setLocalReview({ rating: detail.rating || 5, text: detail.review || '' }); }} />
-                      <CandyButton small tone="melon" label="空瓶 +30EXP" onPress={() => { setProducts(v => v.map(x => (x.id === detail.id ? { ...x, status: 'finished' } : x))); setDetail(null); }} />
-                      <CandyButton small tone="pink" label="刪除" onPress={() => { setProducts(v => v.filter(x => x.id !== detail.id)); setDetail(null); }} />
-                    </View>
-                  </>
-                )}
-              </View>
-            </View>
-          </Modal>
-
-          {/* 彈窗 F：個人商品評分心得 */}
-          <Modal visible={!!reviewTarget} transparent animationType="fade" onRequestClose={() => setReviewTarget(null)}>
-            <View style={s.centerOverlay}>
-              <View style={s.centerCard}>
+          <SheetModal visible={!!detail} onClose={() => setDetail(null)} bg={HEISEI.colors.bgSoft}>
+            {detail && (
+              <>
                 <View style={s.row}>
-                  <Text style={s.h1}>商品評分與心得</Text>
-                  <CandyButton small tone="pink" label="關閉" onPress={() => setReviewTarget(null)} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.brand}>{detail.brand} / {detail.zone}</Text>
+                    <Text style={s.h1}>{detail.name}</Text>
+                  </View>
+                  <CandyButton small tone="pink" label="關閉" onPress={() => setDetail(null)} />
                 </View>
-                <View style={{ flexDirection: 'row', gap: 8, marginVertical: 14 }}>
-                  {[1, 2, 3, 4, 5].map(n => (
-                    <Pressable key={n} onPress={() => setLocalReview(r => ({ ...r, rating: n }))} style={[s.starSquircle, n <= localReview.rating && { backgroundColor: HEISEI.colors.yellow }]}>
-                      <Text style={s.title}>{n}</Text>
-                    </Pressable>
+                {!!detail.photo && (
+                  <View style={[s.photoFrame, { width: '100%', height: 150, marginVertical: 10 }]}>
+                    <Image source={{ uri: detail.photo }} style={{ width: '100%', height: '100%' }} />
+                  </View>
+                )}
+                <View style={[s.grid, { marginTop: 10 }]}>
+                  {([['分類', detail.category], ['色調', detail.tone], ['效期', detail.expiry || '無期限'], ['狀態', detail.status === 'finished' ? '已空瓶' : '使用中']] as [string, string][]).map(([k, v]) => (
+                    <View key={k} style={s.specItem}><Text style={s.sub}>{k}</Text><Text style={s.txt}>{v}</Text></View>
                   ))}
                 </View>
-                <TextInput value={localReview.text} onChangeText={t => setLocalReview(r => ({ ...r, text: t }))} placeholder="寫下使用心得..." placeholderTextColor={HEISEI.colors.textMuted} style={s.input} />
-                <CandyButton tone="melon" label="儲存心得" style={{ marginTop: 14 }} onPress={() => {
-                  if (reviewTarget) {
-                    setProducts(v => v.map(p => (p.id === reviewTarget.id ? { ...p, rating: localReview.rating, review: localReview.text } : p)));
-                    setReviewTarget(null);
-                  }
-                }} />
-              </View>
+                {!!detail.notes && <Text style={[s.sub, { marginBottom: 8 }]}>備註：{detail.notes}</Text>}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <CandyButton small tone="sky" label="編輯" onPress={() => { const t = detail; setDetail(null); openProductForm(t); }} />
+                  <CandyButton small tone="yellow" label="心得" onPress={() => { setReviewTarget(detail); setLocalReview({ rating: detail.rating || 5, text: detail.review || '' }); }} />
+                  <CandyButton small tone="melon" label="空瓶 +30EXP" onPress={() => { setProducts(v => v.map(x => (x.id === detail.id ? { ...x, status: 'finished' } : x))); setDetail(null); }} />
+                  <CandyButton small tone="pink" label="刪除" onPress={() => { setProducts(v => v.filter(x => x.id !== detail.id)); setDetail(null); }} />
+                </View>
+              </>
+            )}
+          </SheetModal>
+
+          {/* 彈窗 F：個人商品評分心得 */}
+          <CenterModal visible={!!reviewTarget} onClose={() => setReviewTarget(null)} title="商品評分與心得">
+            <View style={{ flexDirection: 'row', gap: 8, marginVertical: 14 }}>
+              {[1, 2, 3, 4, 5].map(n => (
+                <Pressable key={n} onPress={() => setLocalReview(r => ({ ...r, rating: n }))} style={[s.starSquircle, n <= localReview.rating && { backgroundColor: HEISEI.colors.yellow }]}>
+                  <Text style={s.title}>{n}</Text>
+                </Pressable>
+              ))}
             </View>
-          </Modal>
+            <TextInput value={localReview.text} onChangeText={t => setLocalReview(r => ({ ...r, text: t }))} placeholder="寫下使用心得..." placeholderTextColor={HEISEI.colors.textMuted} style={s.input} />
+            <CandyButton tone="melon" label="儲存心得" style={{ marginTop: 14 }} onPress={() => {
+              if (reviewTarget) {
+                setProducts(v => v.map(p => (p.id === reviewTarget.id ? { ...p, rating: localReview.rating, review: localReview.text } : p)));
+                setReviewTarget(null);
+              }
+            }} />
+          </CenterModal>
+
+          {/* 彈窗 G：成就徽章（共用 OraclePaperModal） */}
+          {selectedBadge && (
+            <OraclePaperModal
+              visible={!!selectedBadge}
+              onClose={() => setSelectedBadge(null)}
+              sub="NOVERDUE BADGE ORACLE"
+              title={selectedBadge.isUnlocked ? '已解鎖' : '挑戰中'}
+              tag={selectedBadge.isUnlocked ? 'UNLOCKED 達成成就' : `進度 ${Math.min(selectedBadge.value, selectedBadge.target)} / ${selectedBadge.target}`}
+              tagTone={selectedBadge.isUnlocked ? 'green' : 'blue'}
+            >
+              <View style={{ alignItems: 'center', marginVertical: 10 }}>
+                <TamagotchiDevice tone={selectedBadge.tone} animal={selectedBadge.animal} scale={1.45} dim={!selectedBadge.isUnlocked} />
+              </View>
+              <View style={s.poemBox}>
+                <Text style={s.poemTitle}>{selectedBadge.name}</Text>
+                <Text style={s.poemTxt}>達成條件：{selectedBadge.desc}</Text>
+                <View style={[s.barTrack, { marginTop: 10 }]}>
+                  <View style={[s.barFill, { width: `${selectedBadge.progress}%`, backgroundColor: selectedBadge.isUnlocked ? '#9ED670' : '#CBE0E6' }]} />
+                </View>
+              </View>
+              <Pressable onPress={() => setSelectedBadge(null)} style={s.paperCloseBtn}>
+                <Text style={s.paperCloseTxt}>{selectedBadge.isUnlocked ? '收下這份成就' : '繼續努力'}</Text>
+              </Pressable>
+            </OraclePaperModal>
+          )}
 
           {/* 新手引導 */}
           <OnboardingModal
@@ -950,10 +920,14 @@ export default function App() {
 
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: HEISEI.colors.bg },
-  headerOuter: { marginHorizontal: 14, marginTop: 6, height: 56, position: 'relative', ...HEISEI.shadow },
-  headerInner: { flex: 1, margin: PX, paddingHorizontal: 14, borderRadius: 6, backgroundColor: HEISEI.colors.glassBlue, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topBar: { marginHorizontal: 18, marginTop: 8, marginBottom: 4, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  homeTitle: { fontSize: 24, fontWeight: '800', color: HEISEI.colors.text, letterSpacing: 1 },
+  flatTabRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 18, flex: 1 },
+  flatTabItem: { alignItems: 'center', paddingBottom: 4 },
+  flatTabTxt: { fontSize: 16, fontWeight: '700', color: HEISEI.colors.textMuted },
+  flatTabTxtActive: { fontSize: 22, fontWeight: '800', color: HEISEI.colors.text },
+  flatTabIndicator: { marginTop: 4, width: 18, height: 3, borderRadius: 2, backgroundColor: HEISEI.colors.text },
   brand: { fontSize: 10, letterSpacing: 1.5, color: HEISEI.colors.textMuted, fontWeight: '800' },
-  headerTitle: { fontSize: 17, color: HEISEI.colors.text, fontWeight: '800' },
   plusBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: HEISEI.colors.yellow, borderWidth: 2, borderColor: HEISEI.colors.border, alignItems: 'center', justifyContent: 'center' },
   h1: { fontSize: 18, color: HEISEI.colors.text, fontWeight: '800' },
   title: { fontSize: 13, color: HEISEI.colors.text, fontWeight: '800' },
@@ -967,15 +941,11 @@ const s = StyleSheet.create({
   secLabel: { fontSize: 12, fontWeight: '800', color: HEISEI.colors.text, marginTop: 10, marginBottom: 6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
   statBox: { width: '48%', padding: 14 },
-  unlockedTamaSlot: { width: '48%', minHeight: 158, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
-  unlockedNamePill: { marginTop: 8, backgroundColor: HEISEI.colors.cream, borderWidth: 2, borderColor: HEISEI.colors.border, borderRadius: HEISEI.radius.pill, paddingHorizontal: 14, paddingVertical: 4, ...HEISEI.shadow },
+  badgeSlot: { width: '31%', minHeight: 112, alignItems: 'center', justifyContent: 'center', paddingVertical: 6 },
   num: { fontSize: 26, color: HEISEI.colors.text, fontWeight: '800', marginTop: 4 },
   box: { padding: 14, marginBottom: 12 },
   barTrack: { height: 10, backgroundColor: HEISEI.colors.cream, borderRadius: HEISEI.radius.pill, borderWidth: 1.5, borderColor: HEISEI.colors.border, overflow: 'hidden', marginTop: 7 },
   barFill: { height: '100%', backgroundColor: HEISEI.colors.melon, borderRadius: HEISEI.radius.pill },
-  seg: { flexDirection: 'row', backgroundColor: 'rgba(255, 253, 247, 0.65)', borderRadius: HEISEI.radius.pill, borderWidth: 2, borderColor: HEISEI.colors.border, padding: 4, marginBottom: 12 },
-  segBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: HEISEI.radius.pill },
-  segOn: { backgroundColor: HEISEI.colors.yellow, borderWidth: 1.5, borderColor: HEISEI.colors.border },
   card: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11 },
   photoFrame: { width: 52, height: 52, borderRadius: 16, padding: 3, backgroundColor: HEISEI.colors.cream, borderWidth: 2, borderColor: HEISEI.colors.border, overflow: 'hidden' },
   thumb: { width: '100%', height: '100%', borderRadius: 12 },
@@ -986,8 +956,7 @@ const s = StyleSheet.create({
   chipTxt: { fontSize: 12, fontWeight: '800', color: HEISEI.colors.text },
   chipTxtActive: { color: HEISEI.colors.cream },
   addCatPill: { backgroundColor: HEISEI.colors.yellow, borderRadius: HEISEI.radius.pill, borderWidth: 2, borderColor: HEISEI.colors.border, paddingVertical: 4, paddingHorizontal: 11, ...HEISEI.shadow },
-  catBox: { width: '31.6%', position: 'relative' },
-  catFill: { margin: PX, borderRadius: 6, paddingVertical: 8, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  catFill: { paddingVertical: 8, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
   prodCard: { width: '48.2%', backgroundColor: 'rgba(255, 253, 247, 0.88)', borderRadius: 18, borderWidth: 2, borderColor: HEISEI.colors.border, padding: 8, ...HEISEI.shadow },
   prodImgBox: { width: '100%', height: 112, borderRadius: 13, backgroundColor: '#F1F8FA', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginBottom: 8 },
   prodInitialBox: { width: 48, height: 48, borderRadius: 15, borderWidth: 2, borderColor: HEISEI.colors.border, alignItems: 'center', justifyContent: 'center' },
@@ -1009,17 +978,16 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: HEISEI.colors.melon },
   specItem: { width: '48%', backgroundColor: HEISEI.colors.glass, borderRadius: HEISEI.radius.lg, borderWidth: 2, borderColor: HEISEI.colors.border, padding: 10 },
   starSquircle: { width: 42, height: 42, borderRadius: 14, backgroundColor: HEISEI.colors.glass, borderWidth: 2, borderColor: HEISEI.colors.border, alignItems: 'center', justifyContent: 'center' },
-  navDockOuter: { marginHorizontal: 18, marginBottom: 10, height: 62, position: 'relative' },
-  navDockInner: { flex: 1, margin: PX, borderRadius: 6, backgroundColor: HEISEI.colors.dock, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 10 },
+  navDockOuter: { marginHorizontal: 18, marginBottom: 10, height: 62 },
+  navDockInner: { backgroundColor: HEISEI.colors.dock, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 10 },
   navItem: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   navItemActive: { backgroundColor: 'rgba(255, 253, 247, 0.88)', transform: [{ translateY: -2 }] },
-  overlay: { flex: 1, backgroundColor: 'rgba(46, 98, 115, 0.35)', justifyContent: 'flex-end' },
-  centerOverlay: { flex: 1, backgroundColor: 'rgba(84, 142, 154, 0.55)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  centerCard: { width: '100%', maxWidth: 375, backgroundColor: HEISEI.colors.cream, borderRadius: 28, borderWidth: 3, borderColor: '#FFF', padding: 22, ...HEISEI.shadow },
-  quickSheet: { backgroundColor: HEISEI.colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 2.5, borderColor: HEISEI.colors.border, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 26 },
-  grabber: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#D2E4E9', alignSelf: 'center', marginBottom: 10 },
-  closeBtn: { backgroundColor: '#E6F5F8', borderRadius: 12, paddingVertical: 5, paddingHorizontal: 10 },
   photoDrop: { width: 105, height: 124, borderRadius: 18, borderWidth: 2, borderStyle: 'dashed', borderColor: '#B5D5DE', backgroundColor: '#F4FAFB', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   btnCancel: { flex: 1, paddingVertical: 12, borderRadius: HEISEI.radius.pill, borderWidth: 2, borderColor: '#CBDCE2', backgroundColor: HEISEI.colors.cream, alignItems: 'center' },
-  btnConfirm: { flex: 1, paddingVertical: 12, borderRadius: HEISEI.radius.pill, backgroundColor: HEISEI.colors.ink, alignItems: 'center' }
+  btnConfirm: { flex: 1, paddingVertical: 12, borderRadius: HEISEI.radius.pill, backgroundColor: HEISEI.colors.ink, alignItems: 'center' },
+  poemBox: { backgroundColor: '#FFF7EB', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, marginTop: 8, marginBottom: 16, borderWidth: 1.5, borderColor: '#FBE0BD' },
+  poemTitle: { fontSize: 15, fontWeight: '800', color: '#4B5B63', textAlign: 'center', marginBottom: 4 },
+  poemTxt: { fontSize: 12, textAlign: 'center', lineHeight: 19, color: '#5D8D9C', fontWeight: '600' },
+  paperCloseBtn: { width: '100%', paddingVertical: 12, borderRadius: 18, borderWidth: 2, borderColor: '#FFF', backgroundColor: '#F6AE72', alignItems: 'center', ...HEISEI.shadow },
+  paperCloseTxt: { fontSize: 14, fontWeight: '800', color: '#FFF' }
 });
