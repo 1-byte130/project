@@ -295,6 +295,7 @@ export const DailyOmikuji = ({
   const [stage, setStage] = useState<'closed' | 'select' | 'shake' | 'paper'>('closed');
   const [occ, setOcc] = useState<OccasionKey | null>(null);
   const [vibe, setVibe] = useState<VibeKey | null>(null);
+  const [showVibe, setShowVibe] = useState(false); // 點選「今天要去哪裡」後才展開
   const [temp, setTemp] = useState<TempKey | null>(null);
 
   const resetSelection = () => {
@@ -747,10 +748,10 @@ export const DailyOmikuji = ({
               ) : (
                 <Pressable
                   onPress={() => {
-                    setStage('closed');
-                    onGoAdd();
+                    resetSelection();
+                    setStage('select');
                   }}
-                  style={om.emptyMakeup}
+                  style={om.btnSub}
                 >
                   <Text
                     style={{

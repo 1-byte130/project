@@ -153,6 +153,8 @@ export default function App() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [newCol, setNewCol] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [selectedExpiryIds, setSelectedExpiryIds] = useState<string[]>([]);
+  const [hasSeenExpiry, setHasSeenExpiry] = useState(false);
   const [activeCat, setActiveCat] = useState('全部');
 
   // 管理頁 / 分類編輯頁返回記憶
@@ -674,6 +676,7 @@ export default function App() {
                     exp={exp}
                     checked={checked}
                     pendingCount={pending.length}
+                    showExpiryDot={pending.length > 0 && !hasSeenExpiry}
                     using={using}
                     finishedCount={finished.length}
                     avg={avg}
@@ -698,7 +701,10 @@ export default function App() {
                       if (subProd) setSub((v) => ({ ...v, prod: subProd }));
                       setTab(nextTab);
                     }}
-                    onOpenExpiry={() => setModal('expiry')}
+                    onOpenExpiry={() => {
+                      setHasSeenExpiry(true);
+                      setModal('expiry');
+                    }}
                     onOpenProductDetail={(id) => setDetailId(id)}
                     onGoAdd={() => openProductForm()}
                   />
@@ -1141,37 +1147,117 @@ export default function App() {
           </CenterModal>
 
           {/* 彈窗 D：30天內到期提醒 */}
-          <CenterModal visible={modal === 'expiry'} onClose={() => setModal('none')} title={`30天內到期 (${pending.length})`}>
-            <ScrollView style={{ maxHeight: 300, marginVertical: 12 }}>
+          <CenterModal
+            visible={modal === 'expiry'}
+            onClose={() => {
+              setSelectedExpiryIds([]);
+              setModal('none');
+            }}
+            title={`30天內到期 (${pending.length})`}
+          >
+            {pending.length > 0 && (
+              <View style={[s.row, { marginTop: 8, marginBottom: 4 }]}>
+                <Text style={s.sub}>已選 {selectedExpiryIds.length} 件</Text>
+                <Pressable
+                  onPress={() => {
+                    if (selectedExpiryIds.length === pending.length) {
+                      setSelectedExpiryIds([]);
+                    } else {
+                      setSelectedExpiryIds(pending.map((p) => p.id));
+                    }
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: HEISEI.colors.ink }}>
+                    {selectedExpiryIds.length === pending.length ? '取消全選' : '全選'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            <ScrollView style={{ maxHeight: 300, marginVertical: 10 }}>
               {pending.length ? (
-                pending.map((p) => (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => {
-                      setModal('none');
-                      setDetailId(p.id);
-                    }}
-                    style={[s.prodTagBox, { marginBottom: 8 }]}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.sub}>
-                        {getDaysLeft(p.expiry) < 0
-                          ? `已過期 ${Math.abs(getDaysLeft(p.expiry))} 天`
-                          : `剩餘 ${getDaysLeft(p.expiry)} 天`}{' '}
-                        · {p.zone}
-                      </Text>
-                      <Text style={s.title}>{p.brand} {p.name}</Text>
-                    </View>
-                    <Text style={{ color: HEISEI.colors.danger, fontSize: 11, fontWeight: '800' }}>{p.expiry}</Text>
-                  </Pressable>
-                ))
+                pending.map((p) => {
+                  const isSelected = selectedExpiryIds.includes(p.id);
+                  const daysLeft = getDaysLeft(p.expiry);
+                  return (
+                    <Pressable
+                      key={p.id}
+                      onPress={() =>
+                        setSelectedExpiryIds((prev) =>
+                          prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                        )
+                      }
+                      style={[
+                        s.prodTagBox,
+                        { marginTop: 0, marginBottom: 8 },
+                        isSelected && { backgroundColor: '#EFE6D8', borderWidth: 1, borderColor: HEISEI.colors.ink },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isSelected ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={isSelected ? HEISEI.colors.ink : HEISEI.colors.textMuted}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.sub}>
+                          {daysLeft < 0 ? `已過期 ${Math.abs(daysLeft)} 天` : `剩餘 ${daysLeft} 天`} · {p.zone}
+                        </Text>
+                        <Text style={s.title} numberOfLines={1}>
+                          {p.brand} {p.name}
+                        </Text>
+                        <Text style={{ color: HEISEI.colors.danger, fontSize: 11, fontWeight: '700', marginTop: 2 }}>
+                          效期 {p.expiry}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setSelectedExpiryIds([]);
+                          setModal('none');
+                          setDetailId(p.id);
+                        }}
+                        hitSlop={8}
+                        style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingLeft: 6 }}
+                      >
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: HEISEI.colors.textMuted }}>詳情</Text>
+                        <Ionicons name="chevron-forward" size={14} color={HEISEI.colors.textMuted} />
+                      </Pressable>
+                    </Pressable>
+                  );
+                })
               ) : (
                 <Text style={[s.muted, { textAlign: 'center', paddingVertical: 20 }]}>
                   目前無 30 天內即將過期的商品
                 </Text>
               )}
             </ScrollView>
-            <CandyButton tone="melon" label="我知道了" onPress={() => setModal('none')} />
+
+            {pending.length > 0 && (
+              <Pressable
+                disabled={!selectedExpiryIds.length}
+                onPress={() => {
+                  const count = selectedExpiryIds.length;
+                  updateProductsWithSync((prev) =>
+                    prev.map((p) =>
+                      selectedExpiryIds.includes(p.id) ? { ...p, status: 'finished' as const } : p
+                    )
+                  );
+                  setSelectedExpiryIds([]);
+                  setModal('none');
+                  showToast(`已將 ${count} 件商品標記為已空瓶`);
+                }}
+                style={[
+                  s.btnConfirm,
+                  { flex: 0, width: '100%', paddingVertical: 13, marginTop: 4 },
+                  !selectedExpiryIds.length && { opacity: 0.4 },
+                ]}
+              >
+                <Text style={[s.title, { color: '#FFFFFF' }]}>
+                  標為已丟棄{selectedExpiryIds.length ? ` (${selectedExpiryIds.length})` : ''}
+                </Text>
+              </Pressable>
+            )}
           </CenterModal>
 
           {/* 彈窗 E：商品詳情 */}
