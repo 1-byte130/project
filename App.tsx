@@ -12,7 +12,7 @@ type BadgeItem = {
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, KeyboardAvoidingView, PanResponder,
+  ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, PanResponder,
   Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -80,6 +80,10 @@ const normalizeZone = (zoneStr?: string): string => {
 };
 
 const isProductExpired = (p: AppProduct) => (p.expiry ? getDaysLeft(p.expiry) < 0 : false);
+
+// 判斷商品是否屬於某個分類（同時相容主分類 category 與額外加入的 collections 標籤）
+const isInCategory = (p: AppProduct, cat: string) =>
+  cat === '全部' || p.category === cat || (Array.isArray(p.collections) && p.collections.includes(cat));
 
 // 只保留近 90 天的 usageLogs，避免本機儲存空間膨脹
 const pruneUsageLogs = (logs: Record<string, string[]>) => {
@@ -224,14 +228,275 @@ export default function App() {
     () => products.find(p => p.id === detailId) || null,
     [products, detailId]
   );
+
+  // 管理頁商品清單：依照加入先後順序排序（新到舊）
+  const manageProducts = useMemo(() => {
+    return [...products].sort((a, b) => {
+      const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return tb - ta;
+    });
+  }, [products]);
+
   const [reviewTarget, setReviewTarget] = useState<AppProduct | null>(null);
   const [localReview, setLocalReview] = useState({ rating: 5, text: '' });
   const [selectedBadge, setSelectedBadge] = useState<BadgeItem | null>(null);
 
   const [activeCat, setActiveCat] = useState('全部');
-  const [isManaging, setIsManaging] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [showBatchMove, setShowBatchMove] = useState(false);
+
+  // 獨立管理新頁面（原生 Modal 由下方滑入）＋ 批次勾選與返回管理頁狀態
+  const [showManagePage, setShowManagePage] = useState(false);
+  const [returnToManage, setReturnToManage] = useState(false);
+  const [manageSelectMode, setManageSelectMode] = useState(false);
+  const [selectedManageIds, setSelectedManageIds] = useState<string[]>([]);
+  const [showMoveCatModal, setShowMoveCatModal] = useState(false);
+
+  // 獨立「分類編輯」頁面狀態（一排兩個相簿格子、新增／重新命名／刪除、點進查看商品）
+  const [showCatEditPage, setShowCatEditPage] = useState(false);
+  const [returnToCatEdit, setReturnToCatEdit] = useState(false);
+  const [catEditDetailName, setCatEditDetailName] = useState<string | null>(null);
+  const [catEditSelectMode, setCatEditSelectMode] = useState(false);
+  const [selectedCatEditIds, setSelectedCatEditIds] = useState<string[]>([]);
+  const [catModalMode, setCatModalMode] = useState<'none' | 'add' | 'rename'>('none');
+  const [catInputText, setCatInputText] = useState('');
+  const [renamingCatName, setRenamingCatName] = useState<string | null>(null);
+
+  const openCatEditPage = () => {
+    setCatEditDetailName(null);
+    setCatEditSelectMode(false);
+    setSelectedCatEditIds([]);
+    setShowCatEditPage(true);
+  };
+
+  const closeCatEditPage = () => {
+    setShowCatEditPage(false);
+    setCatEditDetailName(null);
+    setCatEditSelectMode(false);
+    setSelectedCatEditIds([]);
+    setCatModalMode('none');
+  };
+
+  // 分類內頁的商品清單（新到舊）
+  const catEditDetailProducts = useMemo(() => {
+    if (!catEditDetailName) return [];
+    return manageProducts.filter(p => isInCategory(p, catEditDetailName));
+  }, [manageProducts, catEditDetailName]);
+
+  const toggleCatEditSelect = (id: string) => {
+    setSelectedCatEditIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  // 新增分類（在分類編輯頁內）
+  const handleAddCategoryInPage = () => {
+    const t = catInputText.trim();
+    if (!t) return;
+    if (categories.includes(t)) {
+      Alert.alert('分類已存在', `「${t}」已經在分類清單中囉！`);
+      return;
+    }
+    setCategories(prev => [...prev, t]);
+    if (!collections.includes(t)) setCollections(prev => [...prev, t]);
+    setCatInputText('');
+    setCatModalMode('none');
+    showToast(`已新增分類「${t}」`);
+  };
+
+  // 重新命名分類（同步更新商品的 category 與 collections）
+  const handleRenameCategoryInPage = () => {
+    const oldName = renamingCatName;
+    const newName = catInputText.trim();
+    if (!oldName || !newName) return;
+    if (oldName === newName) {
+      setCatModalMode('none');
+      return;
+    }
+    if (categories.includes(newName)) {
+      Alert.alert('名稱重複', `「${newName}」已經存在，請換一個名稱！`);
+      return;
+    }
+    setCategories(prev => prev.map(c => (c === oldName ? newName : c)));
+    setCollections(prev => prev.map(c => (c === oldName ? newName : c)));
+    setProducts(prev => {
+      const next = prev.map(p => ({
+        ...p,
+        category: p.category === oldName ? newName : p.category,
+        collections: Array.isArray(p.collections)
+          ? p.collections.map(c => (c === oldName ? newName : c))
+          : p.collections
+      }));
+      if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+      return next;
+    });
+    if (activeCat === oldName) setActiveCat(newName);
+    if (catEditDetailName === oldName) setCatEditDetailName(newName);
+    setRenamingCatName(null);
+    setCatInputText('');
+    setCatModalMode('none');
+    showToast(`已將「${oldName}」更名為「${newName}」`);
+  };
+
+  // 刪除分類（只移除分類與標籤，商品保留在「全部」）
+  const handleDeleteCategory = (catName: string) => {
+    Alert.alert(
+      '刪除分類',
+      `確定要刪除「${catName}」嗎？分類內的商品會保留在「全部」中，不會被刪除。`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: () => {
+            setCategories(prev => prev.filter(c => c !== catName));
+            setCollections(prev => prev.filter(c => c !== catName));
+            setProducts(prev => {
+              const next = prev.map(p => ({
+                ...p,
+                collections: Array.isArray(p.collections)
+                  ? p.collections.filter(c => c !== catName)
+                  : p.collections
+              }));
+              if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+              return next;
+            });
+            if (activeCat === catName) setActiveCat('全部');
+            if (catEditDetailName === catName) setCatEditDetailName(null);
+            showToast(`已刪除分類「${catName}」`);
+          }
+        }
+      ]
+    );
+  };
+
+  // 分類內頁：批次移出此分類
+  const handleBatchRemoveFromCat = () => {
+    if (!catEditDetailName || !selectedCatEditIds.length) return;
+    const count = selectedCatEditIds.length;
+    setProducts(prev => {
+      const next = prev.map(p => {
+        if (!selectedCatEditIds.includes(p.id)) return p;
+        return {
+          ...p,
+          collections: Array.isArray(p.collections)
+            ? p.collections.filter(c => c !== catEditDetailName)
+            : p.collections,
+          category: p.category === catEditDetailName ? '未分類' : p.category
+        };
+      });
+      if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+      return next;
+    });
+    setSelectedCatEditIds([]);
+    setCatEditSelectMode(false);
+    showToast(`已從「${catEditDetailName}」移出 ${count} 件商品`);
+  };
+
+  // 分類內頁：批次標記已丟棄（finished）
+  const handleCatDetailBatchDiscard = () => {
+    if (!selectedCatEditIds.length) return;
+    const count = selectedCatEditIds.length;
+    Alert.alert(
+      '標記已丟棄（已空瓶）',
+      `確定要將已選取的 ${count} 件商品標記為已空瓶嗎？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '確定標記',
+          onPress: () => {
+            setProducts(prev => {
+              const next = prev.map(p =>
+                selectedCatEditIds.includes(p.id) ? { ...p, status: 'finished' as const } : p
+              );
+              if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+              return next;
+            });
+            setSelectedCatEditIds([]);
+            setCatEditSelectMode(false);
+            showToast(`已將 ${count} 件商品標記為已空瓶`);
+          }
+        }
+      ]
+    );
+  };
+
+  const openManagePage = () => {
+    setShowManagePage(true);
+  };
+
+  const closeManagePage = () => {
+    setShowManagePage(false);
+    setManageSelectMode(false);
+    setSelectedManageIds([]);
+    setShowMoveCatModal(false);
+  };
+
+  const toggleManageSelect = (id: string) => {
+    setSelectedManageIds(prev =>
+      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    );
+  };
+
+  // 從管理頁或分類編輯內頁關閉詳情彈窗時，自動返回原本頁面
+  const handleCloseDetail = () => {
+    setDetailId(null);
+    if (returnToManage) {
+      setReturnToManage(false);
+      setShowManagePage(true);
+    } else if (returnToCatEdit) {
+      setReturnToCatEdit(false);
+      setShowCatEditPage(true);
+    }
+  };
+
+  // 批次標記「已丟棄」（B：標記為已空瓶 finished）
+  const handleBatchDiscard = () => {
+    if (!selectedManageIds.length) return;
+    Alert.alert(
+      '標記已丟棄（已空瓶）',
+      `確定要將已選取的 ${selectedManageIds.length} 件商品標記為已空瓶嗎？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '確定標記',
+          onPress: () => {
+            const count = selectedManageIds.length;
+            setProducts(prev => {
+              const next = prev.map(p =>
+                selectedManageIds.includes(p.id) ? { ...p, status: 'finished' as const } : p
+              );
+              if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+              return next;
+            });
+            setSelectedManageIds([]);
+            setManageSelectMode(false);
+            showToast(`已將 ${count} 件商品標記為已空瓶`);
+          }
+        }
+      ]
+    );
+  };
+
+  // 批次「移到某個分類」（B：新增進 collections 標籤，保留原本主分類 category）
+  const handleBatchMoveToCategory = (targetCat: string) => {
+    if (!selectedManageIds.length) return;
+    const count = selectedManageIds.length;
+    setProducts(prev => {
+      const next = prev.map(p => {
+        if (!selectedManageIds.includes(p.id)) return p;
+        const curCols = Array.isArray(p.collections) ? p.collections : [];
+        if (curCols.includes(targetCat)) return p;
+        return { ...p, collections: [...curCols, targetCat] };
+      });
+      if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
+      return next;
+    });
+    setShowMoveCatModal(false);
+    setSelectedManageIds([]);
+    setManageSelectMode(false);
+    showToast(`已將 ${count} 件商品加入「${targetCat}」分類`);
+  };
+
   const [search, setSearch] = useState('');
   const [myReviewSearch, setMyReviewSearch] = useState('');
   const [bonus, setBonus] = useState(0);
@@ -249,44 +514,6 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToastMsg(''), 2400);
   };
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-  };
-
-  const handleBatchDelete = () => {
-    if (!selectedIds.length) return;
-    Alert.alert(
-      `刪除 ${selectedIds.length} 件商品`,
-      '確定要刪除已選取的商品嗎？刪除後無法復原。',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '確定刪除',
-          style: 'destructive',
-          onPress: () => {
-            const next = products.filter(p => !selectedIds.includes(p.id));
-            setProducts(next);
-            if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
-            showToast(`已刪除 ${selectedIds.length} 件商品`);
-            setSelectedIds([]);
-            setIsManaging(false);
-          }
-        }
-      ]
-    );
-  };
-
-  const handleBatchMove = (targetCat: string) => {
-    if (!selectedIds.length) return;
-    const next = products.map(p => (selectedIds.includes(p.id) ? { ...p, category: targetCat } : p));
-    setProducts(next);
-    if (auth.logged) syncBackend('/api/sync', auth.email, next, true);
-    showToast(`已將 ${selectedIds.length} 件商品移至「${targetCat}」`);
-    setShowBatchMove(false);
-    setSelectedIds([]);
-    setIsManaging(false);
-  };
-
   const handlePetBunny = () => {
     const lines = [
       '今天適合擦溫柔奶茶色',
@@ -300,6 +527,8 @@ export default function App() {
 
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
+  const [myPostIds, setMyPostIds] = useState<string[]>([]);
+  const [editingPost, setEditingPost] = useState<CommunityPost | null>(null);
   const [commState, setCommState] = useState({ loading: false, submitting: false, search: '', cat: '全部' });
   const [commForm, setCommForm] = useState(blankReview());
 
@@ -367,6 +596,7 @@ export default function App() {
         if (typeof d.lastCheckInDate === 'string') setLastCheckInDate(d.lastCheckInDate);
         if (typeof d.streak === 'number') setStreak(d.streak);
         if (Array.isArray(d.likedPostIds)) setLikedPostIds(d.likedPostIds);
+        if (Array.isArray(d.myPostIds)) setMyPostIds(d.myPostIds);
         if (Array.isArray(d.usedExpKeys)) setUsedExpKeys(d.usedExpKeys);
         if (d.hasSeenOnboarding) setHasSeenOnboarding(true);
         else setShowOnboarding(true);
@@ -382,9 +612,9 @@ export default function App() {
   useEffect(() => {
     if (!isLoaded) return;
     AsyncStorage.setItem('NOVERDUE_DATA', JSON.stringify({
-      products, usageLogs, collections, categories, bonus, lastCheckInDate, streak, likedPostIds, usedExpKeys, hasSeenOnboarding
+      products, usageLogs, collections, categories, bonus, lastCheckInDate, streak, likedPostIds, myPostIds, usedExpKeys, hasSeenOnboarding
     })).catch(() => {});
-  }, [isLoaded, products, usageLogs, collections, categories, bonus, lastCheckInDate, streak, likedPostIds, usedExpKeys, hasSeenOnboarding]);
+  }, [isLoaded, products, usageLogs, collections, categories, bonus, lastCheckInDate, streak, likedPostIds, myPostIds, usedExpKeys, hasSeenOnboarding]);
 
   // 讓 Firebase 監聽回呼永遠讀到最新的 state
   const productsRef = useRef(products);
@@ -607,14 +837,62 @@ export default function App() {
         { text: '前往新增', onPress: () => openProductForm() }
       ]);
     }
+    setEditingPost(null);
     setCommForm(blankReview(products[0].id));
     setModal('community');
   };
 
+  const openEditCommunityPost = (post: CommunityPost) => {
+    setEditingPost(post);
+    setCommForm({
+      productId: '',
+      anonName: post.anonName === '匿名美妝控' ? '' : (post.anonName || ''),
+      persona: post.persona || '混肌代表',
+      rating: post.rating || 5,
+      tags: Array.isArray(post.tags) ? post.tags : [],
+      text: post.text || ''
+    });
+    setModal('community');
+  };
+
   const handlePublishReview = async () => {
+    if (!commForm.text.trim()) return Alert.alert('請填寫總評論心得');
+
+    // 編輯既有的自己的評論
+    if (editingPost) {
+      setCommState(st => ({ ...st, submitting: true }));
+      const updatedFields = {
+        anonName: commForm.anonName.trim() || '匿名美妝控',
+        persona: commForm.persona,
+        rating: commForm.rating,
+        tags: commForm.tags,
+        text: commForm.text.trim()
+      };
+      try {
+        const json = await (await postSheet({
+          action: 'edit',
+          id: editingPost.id,
+          ...updatedFields
+        })).json();
+        if (json.success) {
+          setPosts(prev => prev.map(p => (p.id === editingPost.id ? { ...p, ...updatedFields } : p)));
+          setEditingPost(null);
+          setModal('none');
+          showToast('已更新實測評論');
+        } else {
+          Alert.alert('更新失敗', '請確認 Google Apps Script 已支援 edit 功能');
+        }
+      } catch {
+        Alert.alert('網路錯誤', '無法連線至 Google 試算表，請檢查網路狀態');
+      } finally {
+        setCommState(st => ({ ...st, submitting: false }));
+      }
+      return;
+    }
+
+    // 新增評論
     const targetProd = products.find(p => p.id === commForm.productId);
     if (!targetProd) return Alert.alert('請選擇要評論的商品');
-    if (!commForm.text.trim()) return Alert.alert('請填寫總評論心得');
 
     setCommState(st => ({ ...st, submitting: true }));
     const payload = {
@@ -633,6 +911,7 @@ export default function App() {
       const json = await (await postSheet(payload)).json();
       if (json.success) {
         setPosts(prev => [{ ...payload, timestamp: new Date().toISOString(), likes: 0 }, ...prev]);
+        setMyPostIds(prev => (prev.includes(payload.id) ? prev : [...prev, payload.id]));
         setModal('none');
         showToast('已發佈至雲端社群牆');
       } else {
@@ -643,6 +922,34 @@ export default function App() {
     } finally {
       setCommState(st => ({ ...st, submitting: false }));
     }
+  };
+
+  const handleDeleteCommunityPost = (post: CommunityPost) => {
+    Alert.alert(
+      '刪除評論',
+      `確定要刪除「${post.brand} ${post.name}」的這篇實測評論嗎？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '刪除',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const json = await (await postSheet({ action: 'delete', id: post.id })).json();
+              if (json.success) {
+                setPosts(prev => prev.filter(p => p.id !== post.id));
+                setMyPostIds(prev => prev.filter(id => id !== post.id));
+                showToast('已刪除評論');
+              } else {
+                Alert.alert('刪除失敗', '請確認 Google Apps Script 已支援 delete 功能');
+              }
+            } catch {
+              Alert.alert('網路錯誤', '無法連線至 Google 試算表，請檢查網路狀態');
+            }
+          }
+        }
+      ]
+    );
   };
 
   const handleLikePost = (post: CommunityPost) => {
@@ -685,6 +992,13 @@ export default function App() {
     setModal('none');
     setEditingId(null);
     showToast(editingId ? '已更新商品資訊' : '已新增至化妝櫃');
+    if (returnToManage) {
+      setReturnToManage(false);
+      setShowManagePage(true);
+    } else if (returnToCatEdit) {
+      setReturnToCatEdit(false);
+      setShowCatEditPage(true);
+    }
   };
 
   const capturePhoto = async (mode: 'camera' | 'library') => {
@@ -823,9 +1137,10 @@ export default function App() {
   const lv = Math.floor(exp / 100) + 1;
   const lvTitle = ['哈密瓜汽水兔', '四葉草幸運兔', '粉彩星星兔', '平成美妝女王'][Math.min(lv - 1, 3)];
 
+  // 商品頁篩選：支援比對主分類或 collections 標籤
   const visibleProducts = products.filter(p =>
     (sub.prod === 'all' || p.status === sub.prod) &&
-    (activeCat === '全部' || p.category === activeCat) &&
+    isInCategory(p, activeCat) &&
     (!search || `${p.brand}${p.name}${p.category}`.toLowerCase().includes(search.toLowerCase()))
   );
 
@@ -841,8 +1156,8 @@ export default function App() {
     <SafeAreaProvider>
       <View style={s.safe}>
         <HeiseiBackdrop />
-        <SafeAreaView edges={['top', 'bottom']}>
-          <View style={{ height: '100%' }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+          <View style={{ flex: 1 }}>
             <StatusBar barStyle="dark-content" />
 
             <View style={s.topBar}>
@@ -942,43 +1257,60 @@ export default function App() {
 
                     <View style={s.secRow}>
                       <Text style={s.secTitle}>✦ 我的分類</Text>
-                      <Pressable onPress={() => { setNewCol(''); setModal('addCat'); }} style={s.addCatPill}>
-                        <Text style={s.pillTxt}>+ 新增分類</Text>
+                      <Pressable
+                        onPress={openCatEditPage}
+                        style={({ pressed }) => [s.addCatPill, pressed && { opacity: 0.65 }]}
+                      >
+                        <Text style={s.pillTxt}>查看全部</Text>
                       </Pressable>
                     </View>
 
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 16 }}>
-                      {['全部', ...categories].map(cat => {
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginBottom: 16 }}>
+                      {categories.slice(0, 4).map((cat, idx) => {
                         const isSelected = activeCat === cat;
-                        const count = cat === '全部' ? products.length : products.filter(p => p.category === cat).length;
+                        const coverPhoto = products.find(p => isInCategory(p, cat) && !!p.photo)?.photo;
                         return (
                           <Pressable
                             key={cat}
-                            onPress={() => setActiveCat(cat)}
+                            onPress={() => setActiveCat(prev => (prev === cat ? '全部' : cat))}
                             style={({ pressed }) => [
-                              { width: '31.5%' },
+                              { width: '48.2%' },
                               isSelected && { transform: [{ translateY: -2 }] },
                               pressed && { transform: [{ scale: 0.96 }], opacity: 0.88 }
                             ]}
                           >
                             <PixelBox
                               innerStyle={[
-                                s.catFill,
+                                s.catPreviewCard,
                                 {
                                   backgroundColor: isSelected ? HEISEI.colors.ink : '#FFFFFF',
                                   borderColor: isSelected ? HEISEI.colors.ink : HEISEI.colors.border
                                 }
                               ]}
                             >
-                              <Text style={[s.title, isSelected && { color: '#FFFFFF' }]} numberOfLines={1}>{cat}</Text>
-                              <Text
+                              <View
                                 style={[
-                                  s.sub,
-                                  { opacity: isSelected ? 0.9 : count === 0 ? 0.35 : 0.8 },
-                                  isSelected && { color: '#FFFFFF' }
+                                  s.catMiniThumb,
+                                  { backgroundColor: CAT_BAR_COLORS[idx % CAT_BAR_COLORS.length] }
                                 ]}
                               >
-                                ({count})
+                                {coverPhoto ? (
+                                  <Image source={{ uri: coverPhoto }} style={{ width: '100%', height: '100%' }} />
+                                ) : (
+                                  <Text style={{ fontSize: 12, fontWeight: '700', color: 'rgba(60,50,40,0.55)' }}>
+                                    {cat.slice(0, 2)}
+                                  </Text>
+                                )}
+                              </View>
+                              <Text
+                                style={[
+                                  s.title,
+                                  { flex: 1 },
+                                  isSelected && { color: '#FFFFFF' }
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {cat}
                               </Text>
                             </PixelBox>
                           </Pressable>
@@ -988,61 +1320,24 @@ export default function App() {
 
                     <View style={s.secRow}>
                       <Text style={s.secTitle}>✦ {activeCat === '全部' ? '全部單品' : activeCat}</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                        {isManaging ? (
-                          <>
-                            <Pressable
-                              onPress={() => {
-                                if (selectedIds.length === visibleProducts.length) {
-                                  setSelectedIds([]);
-                                } else {
-                                  setSelectedIds(visibleProducts.map(p => p.id));
-                                }
-                              }}
-                              style={s.addCatPill}
-                            >
-                              <Text style={s.pillTxt}>
-                                {selectedIds.length === visibleProducts.length && visibleProducts.length > 0 ? '取消全選' : '全選'}
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => {
-                                setIsManaging(false);
-                                setSelectedIds([]);
-                              }}
-                              style={[s.addCatPill, { backgroundColor: HEISEI.colors.ink }]}
-                            >
-                              <Text style={[s.pillTxt, { color: '#FFFFFF' }]}>完成</Text>
-                            </Pressable>
-                          </>
-                        ) : (
-                          <Pressable
-                            onPress={() => {
-                              setIsManaging(true);
-                              setSelectedIds([]);
-                            }}
-                            style={s.addCatPill}
-                          >
-                            <Text style={s.pillTxt}>管理</Text>
-                          </Pressable>
-                        )}
-                      </View>
+                      <Pressable
+                        onPress={openManagePage}
+                        style={({ pressed }) => [s.addCatPill, pressed && { opacity: 0.65 }]}
+                      >
+                        <Text style={s.pillTxt}>管理</Text>
+                      </Pressable>
                     </View>
 
                     {visibleProducts.length ? (
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, paddingBottom: isManaging ? 70 : 0 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10 }}>
                         {visibleProducts.map(p => {
                           const isFinished = p.status === 'finished';
                           const isSoon = !isFinished && getDaysLeft(p.expiry) <= 30;
-                          const isChecked = selectedIds.includes(p.id);
                           return (
                             <Pressable
                               key={p.id}
-                              onPress={() => (isManaging ? toggleSelect(p.id) : setDetailId(p.id))}
-                              style={[
-                                s.prodCard,
-                                isManaging && isChecked && { borderWidth: 2, borderColor: HEISEI.colors.ink }
-                              ]}
+                              onPress={() => setDetailId(p.id)}
+                              style={s.prodCard}
                             >
                               <View style={s.prodImgBox}>
                                 {p.photo ? <Image source={{ uri: p.photo }} style={{ width: '100%', height: '100%' }} /> : (
@@ -1051,26 +1346,16 @@ export default function App() {
                                   </View>
                                 )}
 
-                                {isManaging ? (
-                                  <View style={[s.selectCircle, isChecked && s.selectCircleOn]}>
-                                    {isChecked && (
-                                      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                                        <Path d="M20 6L9 17l-5-5" stroke="#FFFFFF" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
-                                      </Svg>
-                                    )}
-                                  </View>
-                                ) : (
-                                  <Pressable
-                                    onPress={e => {
-                                      e.stopPropagation?.();
-                                      setProducts(prev => prev.map(x => (x.id === p.id ? { ...x, liked: !x.liked } : x)));
-                                      showToast(p.liked ? '已取消收藏' : '已加入最愛');
-                                    }}
-                                    style={s.favCircle}
-                                  >
-                                    <Ionicons name={p.liked ? 'heart' : 'heart-outline'} size={14} color={p.liked ? HEISEI.colors.danger : HEISEI.colors.text} />
-                                  </Pressable>
-                                )}
+                                <Pressable
+                                  onPress={e => {
+                                    e.stopPropagation?.();
+                                    setProducts(prev => prev.map(x => (x.id === p.id ? { ...x, liked: !x.liked } : x)));
+                                    showToast(p.liked ? '已取消收藏' : '已加入最愛');
+                                  }}
+                                  style={s.favCircle}
+                                >
+                                  <Ionicons name={p.liked ? 'heart' : 'heart-outline'} size={14} color={p.liked ? HEISEI.colors.danger : HEISEI.colors.text} />
+                                </Pressable>
                               </View>
                               <Text style={s.sub} numberOfLines={1}>{p.brand} / {p.category}</Text>
                               <Text style={[s.title, { marginVertical: 3 }]} numberOfLines={1}>{p.name}</Text>
@@ -1452,6 +1737,7 @@ export default function App() {
                       ) : visiblePosts.length ? (
                         visiblePosts.map(c => {
                           const isLiked = likedPostIds.includes(c.id);
+                          const isMine = myPostIds.includes(c.id);
                           return (
                             <PastelCard key={c.id} tone="cream" style={s.postCard}>
                               <View style={s.authorRow}>
@@ -1463,10 +1749,31 @@ export default function App() {
                                   </View>
                                   <Text style={s.sub}>{formatPostTime(c.timestamp)}</Text>
                                 </View>
-                                <View style={{ flexDirection: 'row', gap: 2 }}>
-                                  {[1, 2, 3, 4, 5].map(n => (
-                                    <Ionicons key={n} name={n <= c.rating ? 'star' : 'star-outline'} size={14} color={n <= c.rating ? '#F4C64E' : '#D6C9B8'} />
-                                  ))}
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <View style={{ flexDirection: 'row', gap: 2 }}>
+                                    {[1, 2, 3, 4, 5].map(n => (
+                                      <Ionicons key={n} name={n <= c.rating ? 'star' : 'star-outline'} size={14} color={n <= c.rating ? '#F4C64E' : '#D6C9B8'} />
+                                    ))}
+                                  </View>
+                                  {isMine && (
+                                    <Pressable
+                                      onPress={() => {
+                                        Alert.alert(
+                                          '管理這篇評論',
+                                          '請選擇要執行的操作',
+                                          [
+                                            { text: '編輯評論', onPress: () => openEditCommunityPost(c) },
+                                            { text: '刪除評論', style: 'destructive', onPress: () => handleDeleteCommunityPost(c) },
+                                            { text: '取消', style: 'cancel' }
+                                          ]
+                                        );
+                                      }}
+                                      hitSlop={8}
+                                      style={{ paddingLeft: 2, paddingVertical: 2 }}
+                                    >
+                                      <Ionicons name="ellipsis-horizontal" size={18} color={HEISEI.colors.textMuted} />
+                                    </Pressable>
+                                  )}
                                 </View>
                               </View>
                               <View style={s.prodTagBox}>
@@ -1635,42 +1942,726 @@ export default function App() {
             </View>
           )}
 
-          {/* 批次管理底部操作列 */}
-          {tab === 'products' && isManaging && (
-            <View style={s.batchBar}>
-              <Text style={s.batchCount}>已選 {selectedIds.length} 件</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+          {/* 獨立管理新頁面（從下方滑入、一排三個直式長方形無圓角緊密相連、新到舊、支援批次勾選） */}
+          <Modal
+            visible={showManagePage}
+            animationType="slide"
+            onRequestClose={closeManagePage}
+          >
+            <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top', 'bottom']}>
+              {/* 頂部返回、標題、選取按鈕 */}
+              <View
+                style={{
+                  height: 52,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottomWidth: 1,
+                  borderColor: '#EDE5D8',
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Pressable
+                    onPress={closeManagePage}
+                    style={{ paddingVertical: 8, paddingRight: 14 }}
+                  >
+                    <Text style={{ fontSize: 16, fontWeight: '600', color: HEISEI.colors.text }}>
+                      ← 返回
+                    </Text>
+                  </Pressable>
+                  <Text style={{ fontSize: 17, fontWeight: '700', color: HEISEI.colors.text }}>
+                    {manageSelectMode ? `已選 ${selectedManageIds.length} 件` : `全部商品（${manageProducts.length}）`}
+                  </Text>
+                </View>
+
                 <Pressable
-                  disabled={!selectedIds.length}
-                  onPress={() => setShowBatchMove(true)}
-                  style={[s.batchBtnMove, !selectedIds.length && { opacity: 0.45 }]}
+                  onPress={() => {
+                    if (manageSelectMode) {
+                      setManageSelectMode(false);
+                      setSelectedManageIds([]);
+                    } else {
+                      setManageSelectMode(true);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    {
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 12,
+                      backgroundColor: manageSelectMode ? HEISEI.colors.ink : '#F3ECE0',
+                    },
+                    pressed && { opacity: 0.7 }
+                  ]}
                 >
-                  <Text style={[s.pillTxt, { fontWeight: '600' }]}>移動分類</Text>
-                </Pressable>
-                <Pressable
-                  disabled={!selectedIds.length}
-                  onPress={handleBatchDelete}
-                  style={[s.batchBtnDel, !selectedIds.length && { opacity: 0.45 }]}
-                >
-                  <Text style={[s.pillTxt, { color: '#FFFFFF', fontWeight: '600' }]}>刪除</Text>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: manageSelectMode ? '#FFFFFF' : HEISEI.colors.text }}>
+                    {manageSelectMode ? '取消' : '選取'}
+                  </Text>
                 </Pressable>
               </View>
-            </View>
-          )}
 
-          {/* 彈窗 H：批次移動分類 */}
-          <CenterModal visible={showBatchMove} onClose={() => setShowBatchMove(false)} title={`移動 ${selectedIds.length} 件商品至`} rightLabel="取消">
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 14 }}>
-              {categories.map(cat => (
-                <Pressable key={cat} onPress={() => handleBatchMove(cat)} style={s.chip}>
-                  <Text style={s.pillTxt}>{cat}</Text>
+              {/* 頁面主體：一排三個直式長方形相簿網格（無圓角、緊密相連） */}
+              <ScrollView contentContainerStyle={{ padding: 0, paddingBottom: manageSelectMode ? 88 : 16 }}>
+                {manageProducts.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                    {manageProducts.map(p => {
+                      const isFinished = p.status === 'finished';
+                      const isSelected = selectedManageIds.includes(p.id);
+                      return (
+                        <Pressable
+                          key={p.id}
+                          onPress={() => {
+                            if (manageSelectMode) {
+                              toggleManageSelect(p.id);
+                            } else {
+                              setReturnToManage(true);
+                              setShowManagePage(false);
+                              setDetailId(p.id);
+                            }
+                          }}
+                          style={({ pressed }) => [
+                            { width: '33.333%' },
+                            pressed && { opacity: 0.75 }
+                          ]}
+                        >
+                          <View
+                            style={{
+                              width: '100%',
+                              aspectRatio: 0.78,
+                              borderRadius: 0,
+                              overflow: 'hidden',
+                              backgroundColor: '#F3ECE0',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {p.photo ? (
+                              <Image source={{ uri: p.photo }} style={{ width: '100%', height: '100%' }} />
+                            ) : (
+                              <Text style={{ fontSize: 16, fontWeight: '700', color: HEISEI.colors.text }}>
+                                {p.brand.slice(0, 2).toUpperCase() || 'HR'}
+                              </Text>
+                            )}
+
+                            {/* 已空瓶小標籤 */}
+                            {isFinished && (
+                              <View
+                                style={{
+                                  position: 'absolute',
+                                  top: 4,
+                                  left: 4,
+                                  backgroundColor: HEISEI.colors.yellow,
+                                  borderRadius: 4,
+                                  paddingHorizontal: 5,
+                                  paddingVertical: 2,
+                                }}
+                              >
+                                <Text style={{ fontSize: 10, fontWeight: '700', color: HEISEI.colors.text }}>
+                                  空瓶
+                                </Text>
+                              </View>
+                            )}
+
+                            {/* 選取模式遮罩與勾選圈 */}
+                            {manageSelectMode && (
+                              <>
+                                {isSelected && (
+                                  <View
+                                    style={{
+                                      ...StyleSheet.absoluteFillObject,
+                                      backgroundColor: 'rgba(45, 45, 45, 0.25)',
+                                    }}
+                                  />
+                                )}
+                                <View
+                                  style={{
+                                    position: 'absolute',
+                                    top: 6,
+                                    right: 6,
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: 12,
+                                    backgroundColor: isSelected ? HEISEI.colors.ink : 'rgba(255,255,255,0.85)',
+                                    borderWidth: 1.5,
+                                    borderColor: isSelected ? '#FFFFFF' : '#B8AA99',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  {isSelected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                                </View>
+                              </>
+                            )}
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <Text style={{ textAlign: 'center', color: HEISEI.colors.textMuted, marginTop: 60 }}>
+                    目前沒有商品
+                  </Text>
+                )}
+              </ScrollView>
+
+              {/* 選取模式底部操作列：已丟棄 ＆ 移到某個分類 */}
+              {manageSelectMode && (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    flexDirection: 'row',
+                    gap: 10,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                    backgroundColor: '#FFFFFF',
+                    borderTopWidth: 1,
+                    borderColor: '#EDE5D8',
+                  }}
+                >
+                  <Pressable
+                    onPress={handleBatchDiscard}
+                    disabled={!selectedManageIds.length}
+                    style={[
+                      {
+                        flex: 1,
+                        paddingVertical: 13,
+                        borderRadius: 12,
+                        backgroundColor: HEISEI.colors.yellow,
+                        alignItems: 'center',
+                      },
+                      !selectedManageIds.length && { opacity: 0.45 }
+                    ]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: HEISEI.colors.text }}>
+                      已丟棄（{selectedManageIds.length}）
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      if (!selectedManageIds.length) return;
+                      setShowMoveCatModal(true);
+                    }}
+                    disabled={!selectedManageIds.length}
+                    style={[
+                      {
+                        flex: 1,
+                        paddingVertical: 13,
+                        borderRadius: 12,
+                        backgroundColor: HEISEI.colors.ink,
+                        alignItems: 'center',
+                      },
+                      !selectedManageIds.length && { opacity: 0.45 }
+                    ]}
+                  >
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                      移到分類（{selectedManageIds.length}）
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {/* 管理頁內部的分類選擇視窗 */}
+              <Modal
+                visible={showMoveCatModal}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setShowMoveCatModal(false)}
+              >
+                <Pressable
+                  onPress={() => setShowMoveCatModal(false)}
+                  style={{
+                    flex: 1,
+                    backgroundColor: 'rgba(0,0,0,0.45)',
+                    justifyContent: 'center',
+                    paddingHorizontal: 24,
+                  }}
+                >
+                  <Pressable
+                    onPress={e => e.stopPropagation?.()}
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 18,
+                      padding: 18,
+                    }}
+                  >
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: HEISEI.colors.text, marginBottom: 4 }}>
+                      加入至分類標籤
+                    </Text>
+                    <Text style={[s.sub, { marginBottom: 14 }]}>
+                      已選 {selectedManageIds.length} 件商品（保留原本主分類）
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+                      {categories.map(cat => (
+                        <Pressable
+                          key={cat}
+                          onPress={() => handleBatchMoveToCategory(cat)}
+                          style={({ pressed }) => [
+                            {
+                              paddingHorizontal: 14,
+                              paddingVertical: 9,
+                              borderRadius: 12,
+                              backgroundColor: '#F3ECE0',
+                            },
+                            pressed && { opacity: 0.7 }
+                          ]}
+                        >
+                          <Text style={{ fontSize: 14, fontWeight: '600', color: HEISEI.colors.text }}>
+                            {cat}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Pressable
+                      onPress={() => setShowMoveCatModal(false)}
+                      style={{
+                        paddingVertical: 12,
+                        borderRadius: 12,
+                        backgroundColor: '#EFE8DC',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Text style={s.title}>取消</Text>
+                    </Pressable>
+                  </Pressable>
                 </Pressable>
-              ))}
-            </View>
-          </CenterModal>
+              </Modal>
+            </SafeAreaView>
+          </Modal>
+
+          {/* 獨立「分類編輯」頁面（從下方滑入、一排兩個相簿格子、新增／重新命名／刪除、點進查看商品） */}
+          <Modal
+            visible={showCatEditPage}
+            animationType="slide"
+            onRequestClose={() => {
+              if (catEditDetailName) {
+                setCatEditDetailName(null);
+                setCatEditSelectMode(false);
+                setSelectedCatEditIds([]);
+              } else {
+                closeCatEditPage();
+              }
+            }}
+          >
+            <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top', 'bottom']}>
+              {/* 頂部導覽列 */}
+              <View
+                style={{
+                  height: 52,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottomWidth: 1,
+                  borderColor: '#EDE5D8',
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                  <Pressable
+                    onPress={() => {
+                      if (catEditDetailName) {
+                        setCatEditDetailName(null);
+                        setCatEditSelectMode(false);
+                        setSelectedCatEditIds([]);
+                      } else {
+                        closeCatEditPage();
+                      }
+                    }}
+                    style={{ paddingVertical: 8, paddingRight: 14 }}
+                  >
+                    <Text style={{ fontSize: 16, fontWeight: '600', color: HEISEI.colors.text }}>
+                      ← 返回
+                    </Text>
+                  </Pressable>
+                  <Text style={{ fontSize: 17, fontWeight: '700', color: HEISEI.colors.text }} numberOfLines={1}>
+                    {catEditDetailName
+                      ? (catEditSelectMode ? `已選 ${selectedCatEditIds.length} 件` : `${catEditDetailName}（${catEditDetailProducts.length}）`)
+                      : `我的分類（${categories.length}）`}
+                  </Text>
+                </View>
+
+                {catEditDetailName ? (
+                  <Pressable
+                    onPress={() => {
+                      if (catEditSelectMode) {
+                        setCatEditSelectMode(false);
+                        setSelectedCatEditIds([]);
+                      } else {
+                        setCatEditSelectMode(true);
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        borderRadius: 12,
+                        backgroundColor: catEditSelectMode ? HEISEI.colors.ink : '#F3ECE0',
+                      },
+                      pressed && { opacity: 0.7 }
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: catEditSelectMode ? '#FFFFFF' : HEISEI.colors.text }}>
+                      {catEditSelectMode ? '取消' : '選取'}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      setCatInputText('');
+                      setRenamingCatName(null);
+                      setCatModalMode('add');
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        borderRadius: 12,
+                        backgroundColor: HEISEI.colors.ink,
+                      },
+                      pressed && { opacity: 0.7 }
+                    ]}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
+                      + 新增
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+
+              {/* 主體內容：分類相簿（一排兩格）或 單一分類商品相簿（一排三格無縫長方形） */}
+              {!catEditDetailName ? (
+                <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 28 }}>
+                  {categories.length > 0 ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 }}>
+                      {categories.map((cat, idx) => {
+                        const itemsInCat = manageProducts.filter(p => isInCategory(p, cat));
+                        const coverPhoto = itemsInCat.find(p => !!p.photo)?.photo;
+                        return (
+                          <Pressable
+                            key={cat}
+                            onPress={() => {
+                              setCatEditDetailName(cat);
+                              setCatEditSelectMode(false);
+                              setSelectedCatEditIds([]);
+                            }}
+                            style={({ pressed }) => [
+                              { width: '48.2%' },
+                              pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] }
+                            ]}
+                          >
+                            <View
+                              style={{
+                                width: '100%',
+                                aspectRatio: 1,
+                                borderRadius: 14,
+                                overflow: 'hidden',
+                                backgroundColor: CAT_BAR_COLORS[idx % CAT_BAR_COLORS.length],
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {coverPhoto ? (
+                                <Image source={{ uri: coverPhoto }} style={{ width: '100%', height: '100%' }} />
+                              ) : (
+                                <Text style={{ fontSize: 22, fontWeight: '700', color: 'rgba(60,50,40,0.45)' }}>
+                                  {cat.slice(0, 2)}
+                                </Text>
+                              )}
+
+                              {/* 右上角編輯按鈕（重新命名 / 刪除分類） */}
+                              <Pressable
+                                onPress={e => {
+                                  e.stopPropagation?.();
+                                  Alert.alert(
+                                    `編輯「${cat}」`,
+                                    '請選擇要執行的操作',
+                                    [
+                                      {
+                                        text: '重新命名',
+                                        onPress: () => {
+                                          setRenamingCatName(cat);
+                                          setCatInputText(cat);
+                                          setCatModalMode('rename');
+                                        }
+                                      },
+                                      {
+                                        text: '刪除分類',
+                                        style: 'destructive',
+                                        onPress: () => handleDeleteCategory(cat)
+                                      },
+                                      { text: '取消', style: 'cancel' }
+                                    ]
+                                  );
+                                }}
+                                hitSlop={6}
+                                style={{
+                                  position: 'absolute',
+                                  top: 8,
+                                  right: 8,
+                                  width: 30,
+                                  height: 30,
+                                  borderRadius: 15,
+                                  backgroundColor: 'rgba(255,255,255,0.9)',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Ionicons name="ellipsis-horizontal" size={16} color={HEISEI.colors.text} />
+                              </Pressable>
+                            </View>
+
+                            <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 }}>
+                              <Text style={{ fontSize: 15, fontWeight: '700', color: HEISEI.colors.text, flex: 1 }} numberOfLines={1}>
+                                {cat}
+                              </Text>
+                              <Text style={{ fontSize: 13, color: HEISEI.colors.textMuted }}>
+                                {itemsInCat.length}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : (
+                    <Text style={{ textAlign: 'center', color: HEISEI.colors.textMuted, marginTop: 60 }}>
+                      目前沒有分類，點擊右上角「+ 新增」建立第一個分類吧！
+                    </Text>
+                  )}
+                </ScrollView>
+              ) : (
+                <>
+                  <ScrollView contentContainerStyle={{ padding: 0, paddingBottom: catEditSelectMode ? 88 : 16 }}>
+                    {catEditDetailProducts.length > 0 ? (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                        {catEditDetailProducts.map(p => {
+                          const isFinished = p.status === 'finished';
+                          const isSelected = selectedCatEditIds.includes(p.id);
+                          return (
+                            <Pressable
+                              key={p.id}
+                              onPress={() => {
+                                if (catEditSelectMode) {
+                                  toggleCatEditSelect(p.id);
+                                } else {
+                                  setReturnToCatEdit(true);
+                                  setShowCatEditPage(false);
+                                  setDetailId(p.id);
+                                }
+                              }}
+                              style={({ pressed }) => [
+                                { width: '33.333%' },
+                                pressed && { opacity: 0.75 }
+                              ]}
+                            >
+                              <View
+                                style={{
+                                  width: '100%',
+                                  aspectRatio: 0.78,
+                                  borderRadius: 0,
+                                  overflow: 'hidden',
+                                  backgroundColor: '#F3ECE0',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                {p.photo ? (
+                                  <Image source={{ uri: p.photo }} style={{ width: '100%', height: '100%' }} />
+                                ) : (
+                                  <Text style={{ fontSize: 16, fontWeight: '700', color: HEISEI.colors.text }}>
+                                    {p.brand.slice(0, 2).toUpperCase() || 'HR'}
+                                  </Text>
+                                )}
+
+                                {isFinished && (
+                                  <View
+                                    style={{
+                                      position: 'absolute',
+                                      top: 4,
+                                      left: 4,
+                                      backgroundColor: HEISEI.colors.yellow,
+                                      borderRadius: 4,
+                                      paddingHorizontal: 5,
+                                      paddingVertical: 2,
+                                    }}
+                                  >
+                                    <Text style={{ fontSize: 10, fontWeight: '700', color: HEISEI.colors.text }}>
+                                      空瓶
+                                    </Text>
+                                  </View>
+                                )}
+
+                                {catEditSelectMode && (
+                                  <>
+                                    {isSelected && (
+                                      <View
+                                        style={{
+                                          ...StyleSheet.absoluteFillObject,
+                                          backgroundColor: 'rgba(45, 45, 45, 0.25)',
+                                        }}
+                                      />
+                                    )}
+                                    <View
+                                      style={{
+                                        position: 'absolute',
+                                        top: 6,
+                                        right: 6,
+                                        width: 24,
+                                        height: 24,
+                                        borderRadius: 12,
+                                        backgroundColor: isSelected ? HEISEI.colors.ink : 'rgba(255,255,255,0.85)',
+                                        borderWidth: 1.5,
+                                        borderColor: isSelected ? '#FFFFFF' : '#B8AA99',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                      }}
+                                    >
+                                      {isSelected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                                    </View>
+                                  </>
+                                )}
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : (
+                      <Text style={{ textAlign: 'center', color: HEISEI.colors.textMuted, marginTop: 60 }}>
+                        「{catEditDetailName}」目前還沒有收藏的商品
+                      </Text>
+                    )}
+                  </ScrollView>
+
+                  {catEditSelectMode && (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        flexDirection: 'row',
+                        gap: 10,
+                        paddingHorizontal: 16,
+                        paddingVertical: 12,
+                        backgroundColor: '#FFFFFF',
+                        borderTopWidth: 1,
+                        borderColor: '#EDE5D8',
+                      }}
+                    >
+                      <Pressable
+                        onPress={handleCatDetailBatchDiscard}
+                        disabled={!selectedCatEditIds.length}
+                        style={[
+                          {
+                            flex: 1,
+                            paddingVertical: 13,
+                            borderRadius: 12,
+                            backgroundColor: HEISEI.colors.yellow,
+                            alignItems: 'center',
+                          },
+                          !selectedCatEditIds.length && { opacity: 0.45 }
+                        ]}
+                      >
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: HEISEI.colors.text }}>
+                          已丟棄（{selectedCatEditIds.length}）
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={handleBatchRemoveFromCat}
+                        disabled={!selectedCatEditIds.length}
+                        style={[
+                          {
+                            flex: 1,
+                            paddingVertical: 13,
+                            borderRadius: 12,
+                            backgroundColor: HEISEI.colors.ink,
+                            alignItems: 'center',
+                          },
+                          !selectedCatEditIds.length && { opacity: 0.45 }
+                        ]}
+                      >
+                        <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                          移出此分類（{selectedCatEditIds.length}）
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </>
+              )}
+
+              {/* 分類編輯頁內部的新增 / 重新命名彈窗 */}
+              <Modal
+                visible={catModalMode !== 'none'}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setCatModalMode('none')}
+              >
+                <Pressable
+                  onPress={() => setCatModalMode('none')}
+                  style={{
+                    flex: 1,
+                    backgroundColor: 'rgba(0,0,0,0.45)',
+                    justifyContent: 'center',
+                    paddingHorizontal: 24,
+                  }}
+                >
+                  <Pressable
+                    onPress={e => e.stopPropagation?.()}
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      borderRadius: 18,
+                      padding: 18,
+                    }}
+                  >
+                    <Text style={{ fontSize: 16, fontWeight: '700', color: HEISEI.colors.text, marginBottom: 12 }}>
+                      {catModalMode === 'rename' ? `重新命名「${renamingCatName}」` : '新增商品分類'}
+                    </Text>
+                    <TextInput
+                      value={catInputText}
+                      onChangeText={setCatInputText}
+                      placeholder="輸入分類名稱（例如：香氛、防曬）"
+                      placeholderTextColor={HEISEI.colors.textMuted}
+                      autoFocus
+                      style={[s.input, { marginBottom: 16 }]}
+                    />
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <Pressable
+                        onPress={() => setCatModalMode('none')}
+                        style={s.btnCancel}
+                      >
+                        <Text style={s.title}>取消</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={catModalMode === 'rename' ? handleRenameCategoryInPage : handleAddCategoryInPage}
+                        style={s.btnConfirm}
+                      >
+                        <Text style={[s.title, { color: '#FFFFFF' }]}>
+                          {catModalMode === 'rename' ? '確認更名' : '確認新增'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </Pressable>
+                </Pressable>
+              </Modal>
+            </SafeAreaView>
+          </Modal>
 
           {/* 彈窗 A：新增 / 編輯商品（加上 ScrollView 防小螢幕溢位 + 日曆選效期） */}
-          <SheetModal visible={modal === 'productForm'} onClose={() => setModal('none')} title={`✦ ${editingId ? '編輯商品' : '新增商品'}`}>
+          <SheetModal
+            visible={modal === 'productForm'}
+            onClose={() => {
+              setModal('none');
+              if (returnToManage) {
+                setReturnToManage(false);
+                setShowManagePage(true);
+              } else if (returnToCatEdit) {
+                setReturnToCatEdit(false);
+                setShowCatEditPage(true);
+              }
+            }}
+            title={`✦ ${editingId ? '編輯商品' : '新增商品'}`}
+          >
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
                 <Pressable
@@ -1735,7 +2726,21 @@ export default function App() {
                 ))}
               </View>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 8 }}>
-                <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
+                <Pressable
+                  onPress={() => {
+                    setModal('none');
+                    if (returnToManage) {
+                      setReturnToManage(false);
+                      setShowManagePage(true);
+                    } else if (returnToCatEdit) {
+                      setReturnToCatEdit(false);
+                      setShowCatEditPage(true);
+                    }
+                  }}
+                  style={s.btnCancel}
+                >
+                  <Text style={s.title}>取消</Text>
+                </Pressable>
                 <Pressable onPress={saveProduct} style={s.btnConfirm}><Text style={[s.title, { color: HEISEI.colors.cream }]}>儲存</Text></Pressable>
               </View>
             </ScrollView>
@@ -1882,21 +2887,36 @@ export default function App() {
             </View>
           </CenterModal>
 
-          {/* 彈窗 B：發表匿名實測評論 */}
-          <SheetModal visible={modal === 'community'} onClose={() => setModal('none')} title="✦ 發表匿名實測評論" maxHeight="88%">
+          {/* 彈窗 B：發表 / 編輯匿名實測評論 */}
+          <SheetModal
+            visible={modal === 'community'}
+            onClose={() => {
+              setEditingPost(null);
+              setModal('none');
+            }}
+            title={editingPost ? '✦ 編輯匿名實測評論' : '✦ 發表匿名實測評論'}
+            maxHeight="88%"
+          >
             <ScrollView showsVerticalScrollIndicator={false} style={{ marginTop: 8 }}>
-              <Text style={s.secLabel}>1. 選擇要評論的化妝櫃單品</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
-                {products.map(p => {
-                  const isSel = commForm.productId === p.id;
-                  return (
-                    <Pressable key={p.id} onPress={() => setCommForm(f => ({ ...f, productId: p.id }))} style={[s.selectProdChip, isSel && { backgroundColor: HEISEI.colors.ink, borderColor: HEISEI.colors.ink }]}>
-                      <Text style={[s.sub, isSel && { color: HEISEI.colors.cream }]}>{p.category}</Text>
-                      <Text style={[s.title, isSel && { color: HEISEI.colors.cream }]} numberOfLines={1}>{p.brand} {p.name}</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+              <Text style={s.secLabel}>1. {editingPost ? '評論的單品（固定不可更改）' : '選擇要評論的化妝櫃單品'}</Text>
+              {editingPost ? (
+                <View style={[s.prodTagBox, { marginTop: 0, marginBottom: 6 }]}>
+                  <View style={s.catMiniBadge}><Text style={s.pillTxt}>{editingPost.category}</Text></View>
+                  <Text style={[s.txt, { flex: 1 }]} numberOfLines={1}>{editingPost.brand} · {editingPost.name}</Text>
+                </View>
+              ) : (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 6 }}>
+                  {products.map(p => {
+                    const isSel = commForm.productId === p.id;
+                    return (
+                      <Pressable key={p.id} onPress={() => setCommForm(f => ({ ...f, productId: p.id }))} style={[s.selectProdChip, isSel && { backgroundColor: HEISEI.colors.ink, borderColor: HEISEI.colors.ink }]}>
+                        <Text style={[s.sub, isSel && { color: HEISEI.colors.cream }]}>{p.category}</Text>
+                        <Text style={[s.title, isSel && { color: HEISEI.colors.cream }]} numberOfLines={1}>{p.brand} {p.name}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
               <Text style={s.secLabel}>2. 設定匿名身分（Dcard 風格）</Text>
               <TextInput value={commForm.anonName} onChangeText={v => setCommForm(f => ({ ...f, anonName: v }))} placeholder="自訂匿名暱稱（留空則顯示「匿名美妝控」）" placeholderTextColor={HEISEI.colors.textMuted} style={[s.input, { marginBottom: 8 }]} />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -1932,9 +2952,11 @@ export default function App() {
               <Text style={s.secLabel}>5. 撰寫總評論心得</Text>
               <TextInput value={commForm.text} onChangeText={v => setCommForm(f => ({ ...f, text: v }))} placeholder="分享質地、持妝度、顯色度或是否會回購..." placeholderTextColor={HEISEI.colors.textMuted} multiline numberOfLines={4} textAlignVertical="top" style={[s.input, { minHeight: 92 }]} />
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 10 }}>
-                <Pressable onPress={() => setModal('none')} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
+                <Pressable onPress={() => { setEditingPost(null); setModal('none'); }} style={s.btnCancel}><Text style={s.title}>取消</Text></Pressable>
                 <Pressable onPress={handlePublishReview} disabled={commState.submitting} style={[s.btnConfirm, commState.submitting && { opacity: 0.6 }]}>
-                  <Text style={[s.title, { color: HEISEI.colors.cream }]}>{commState.submitting ? '發佈中...' : '送出匿名評論'}</Text>
+                  <Text style={[s.title, { color: HEISEI.colors.cream }]}>
+                    {commState.submitting ? (editingPost ? '儲存中...' : '發佈中...') : (editingPost ? '儲存修改' : '送出匿名評論')}
+                  </Text>
                 </Pressable>
               </View>
             </ScrollView>
@@ -1973,7 +2995,7 @@ export default function App() {
           </CenterModal>
 
           {/* 彈窗 E：商品詳情（加上 ScrollView 防小螢幕溢位） */}
-          <SheetModal visible={!!detail} onClose={() => setDetailId(null)} bg={HEISEI.colors.bgSoft}>
+          <SheetModal visible={!!detail} onClose={handleCloseDetail} bg={HEISEI.colors.bgSoft}>
             {detail && (
               <ScrollView showsVerticalScrollIndicator={false}>
                 <View style={s.row}>
@@ -1981,7 +3003,7 @@ export default function App() {
                     <Text style={s.brand}>{detail.brand} / {detail.zone}</Text>
                     <Text style={s.h1}>{detail.name}</Text>
                   </View>
-                  <CandyButton small tone="pink" label="關閉" onPress={() => setDetailId(null)} />
+                  <CandyButton small tone="pink" label="關閉" onPress={handleCloseDetail} />
                 </View>
                 {!!detail.photo && (
                   <View style={[s.photoFrame, { width: '100%', height: 150, marginVertical: 10 }]}>
@@ -2005,12 +3027,12 @@ export default function App() {
                   <CandyButton small tone="yellow" label="心得" onPress={() => { setReviewTarget(detail); setLocalReview({ rating: detail.rating || 5, text: detail.review || '' }); }} />
                   <CandyButton small tone="melon" label="空瓶 +30EXP" onPress={() => {
                     setProducts(v => v.map(x => (x.id === detail.id ? { ...x, status: 'finished' } : x)));
-                    setDetailId(null);
+                    handleCloseDetail();
                     showToast('已標記空瓶！+30 EXP');
                   }} />
                   <CandyButton small tone="pink" label="刪除" onPress={() => {
                     setProducts(v => v.filter(x => x.id !== detail.id));
-                    setDetailId(null);
+                    handleCloseDetail();
                     showToast('已刪除商品');
                   }} />
                 </View>
@@ -2186,54 +3208,12 @@ const s = StyleSheet.create({
   chipTxt: { fontSize: 14, fontWeight: '500', color: HEISEI.colors.text },
   chipTxtActive: { color: '#FFFFFF' },
   addCatPill: { backgroundColor: '#FFFFFF', borderRadius: 12, paddingVertical: 6, paddingHorizontal: 12, ...HEISEI.shadow },
-  catFill: { paddingVertical: 12, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  catPreviewCard: { paddingVertical: 8, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  catMiniThumb: { width: 38, height: 38, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   prodCard: { width: '48.2%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 10, ...HEISEI.shadow },
   prodImgBox: { width: '100%', height: 164, borderRadius: 12, backgroundColor: '#F3ECE0', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginBottom: 10 },
   prodInitialBox: { width: 52, height: 52, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EAE1D3' },
   favCircle: { position: 'absolute', top: 8, right: 8, width: 30, height: 30, borderRadius: 10, backgroundColor: 'rgba(255, 255, 255, 0.92)', alignItems: 'center', justifyContent: 'center' },
-  selectCircle: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: HEISEI.colors.ink,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selectCircleOn: {
-    backgroundColor: HEISEI.colors.ink,
-  },
-  batchBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 84,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    ...HEISEI.shadow,
-  },
-  batchCount: { fontSize: 14, fontWeight: '700', color: HEISEI.colors.text },
-  batchBtnMove: {
-    backgroundColor: '#F3ECE0',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
-  batchBtnDel: {
-    backgroundColor: HEISEI.colors.danger,
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-  },
   postCard: { padding: 16, marginBottom: 14 },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatarCircle: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFE8DC', alignItems: 'center', justifyContent: 'center' },
@@ -2272,5 +3252,5 @@ const s = StyleSheet.create({
     borderRadius: 20,
     ...HEISEI.shadow
   },
-  toastTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', letterSpacing: 0.3 }
+  toastTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', letterSpacing: 0.3 },
 });

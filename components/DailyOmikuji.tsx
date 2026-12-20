@@ -28,7 +28,7 @@ import { OraclePaperModal } from './HeiseiUI';
 // 1. 場合設定
 // ==============================
 
-type OccasionKey = 'work' | 'date' | 'hangout' | 'chill';
+type OccasionKey = 'work' | 'date' | 'hangout' | 'chill' | 'daily';
 
 const OCCASIONS: {
   val: OccasionKey;
@@ -37,8 +37,86 @@ const OCCASIONS: {
   { val: 'work', label: '上班通勤' },
   { val: 'date', label: '浪漫約會' },
   { val: 'hangout', label: '朋友出遊' },
-  { val: 'chill', label: '慵懶宅家' }
+  { val: 'chill', label: '慵懶宅家' },
+  { val: 'daily', label: '日常' }
 ];
+
+// ==============================
+// 1-2. 各場合專屬「氛圍」子選項
+// ==============================
+type VibeKey =
+  | 'serious' | 'relaxed'
+  | 'sweet' | 'elegant'
+  | 'active' | 'calm'
+  | 'cozy' | 'refresh'
+  | 'wander' | 'unplanned';
+
+const OCCASION_VIBES: Record<OccasionKey, { val: VibeKey; label: string }[]> = {
+  work: [
+    { val: 'serious', label: '嚴肅・效率' },
+    { val: 'relaxed', label: '平淡・愜意' }
+  ],
+  date: [
+    { val: 'sweet', label: '心動・甜美' },
+    { val: 'elegant', label: '成熟・質感' }
+  ],
+  hangout: [
+    { val: 'active', label: '活潑・亮眼' },
+    { val: 'calm', label: '輕鬆・隨興' }
+  ],
+  chill: [
+    { val: 'cozy', label: '窩家・療癒' },
+    { val: 'refresh', label: '出門・透氣' }
+  ],
+  daily: [
+    { val: 'wander', label: '隨興・漫遊' },
+    { val: 'unplanned', label: '放空・到處晃' }
+  ]
+};
+
+// 對應不同氛圍的籤詩庫（每個氛圍有多句可隨機抽，不再綁死大吉/中吉/吉）
+const VIBE_POEMS: Record<VibeKey, string[]> = {
+  serious: [
+    '專注而俐落的節奏，簡約乾淨的色調能襯托你的專業氣場，今天的重要任務都會順利推進。',
+    '條理分明的一天，沉穩的視覺重心會讓你在對話與決策中更顯從容與說服力。'
+  ],
+  relaxed: [
+    '平淡而愜意的日常，不費力的柔和配色能帶來剛剛好的鬆弛感，順著自己的步調走就很棒。',
+    '像溫熱奶茶一樣舒服的工作日，細節裡的小質感會悄悄替今天加分。'
+  ],
+  sweet: [
+    '微風與微笑都剛剛好，帶點溫柔粉彩的層次，能自然展現你明亮又親近的魅力。',
+    '輕鬆自在的氛圍最動人，柔和的色系會讓今天的互動多一分溫馨與默契。'
+  ],
+  elegant: [
+    '低調而不失焦點的質感搭配，細膩的灰調與大地色能為你營造從容優雅的氛圍。',
+    '不需要過多裝飾，恰到好處的色彩比例就是今天最耐看的亮點。'
+  ],
+  active: [
+    '充滿活力的一天！明亮有精神的配色組合非常上相，適合去探索新地點、拍下好照片。',
+    '輕快的步調搭配一點點跳色點綴，今天的你走在哪裡都自帶好心情。'
+  ],
+  calm: [
+    '隨興自在的出遊日，舒服耐看的中性色系讓你可以毫無壓力地享受當下風景。',
+    '不趕行程的悠閒感，簡單清爽的色調反而最能凸顯自然的好狀態。'
+  ],
+  cozy: [
+    '給自己一個慢下來的理由，柔軟不刺眼的暖灰調，陪你度過安靜又充電的居家時光。',
+    '像剛曬完太陽的棉被一樣療癒，今天不需要取悅誰，舒服自在就是最好的造型。'
+  ],
+  refresh: [
+    '偶爾下樓散步、買杯咖啡也不錯，輕盈透氣的清爽色系能瞬間轉換心情。',
+    '簡單的出門透氣，恰到好處的整潔感會讓你對接下來的一週充滿靈感。'
+  ],
+  wander: [
+    '沒有預設目的地的散步最容易遇到小驚喜，穿得輕鬆自在，順著直覺轉進一條沒走過的巷子吧。',
+    '想到就出門走走，簡單乾淨的日常色系能讓你保持好心情，享受不被行程追著跑的自由感。'
+  ],
+  unplanned: [
+    '今天一整天都屬於你自己！舒服耐看的配色很適合在外面慢慢晃，累了就找間喜歡的咖啡廳坐下來。',
+    '沒有目標也是一種很棒的計畫，輕盈零壓力的搭配會讓你走得更久、看得更多。'
+  ]
+};
 
 // ==============================
 // 2. 溫度設定
@@ -69,149 +147,110 @@ type Outfit = {
 };
 
 // ==============================
-// 4. 16 組場合 × 氣溫配色資料庫
+// 4. 分類色票池（暖色 / 冷色 / 中性百搭 / 配件點綴）
 // ==============================
 
-const OUTFITS: Record<
-  OccasionKey,
-  Record<TempKey, Outfit>
-> = {
-  work: {
-    cold: {
-      palette: [
-        { name: '美拉德焦糖棕', hex: '#9C6B43', role: '主色調' },
-        { name: '燕麥暖奶白', hex: '#F5ECE2', role: '內搭襯色' },
-        { name: '復古酒紅', hex: '#803F4B', role: '配件點綴' }
-      ],
-      tip: '寒冷天氣適合沉穩的大地色系，以焦糖棕搭配燕麥白，加入酒紅色細節，展現成熟俐落的通勤氣質。'
-    },
-    cool: {
-      palette: [
-        { name: '霧感灰藍', hex: '#8299AA', role: '主色調' },
-        { name: '珍珠米白', hex: '#F5F0E7', role: '下身平衡' },
-        { name: '奶茶棕', hex: '#B69A80', role: '配件點綴' }
-      ],
-      tip: '微涼天氣適合柔和的中性色，以灰藍搭配米白，再用奶茶棕增添層次，呈現知性又不失溫柔的感覺。'
-    },
-    warm: {
-      palette: [
-        { name: '鼠尾草綠', hex: '#A4B9A0', role: '主色調' },
-        { name: '奶油亞麻白', hex: '#FAF4E8', role: '下身平衡' },
-        { name: '淺灰褐', hex: '#B8AA9B', role: '配件點綴' }
-      ],
-      tip: '溫暖天氣適合清爽柔和的配色，鼠尾草綠搭配亞麻白，帶出乾淨、自然又有質感的上班風格。'
-    },
-    hot: {
-      palette: [
-        { name: '冰川灰藍', hex: '#A9C8D6', role: '主色調' },
-        { name: '純淨雲朵白', hex: '#FFFFFF', role: '下身平衡' },
-        { name: '淡銀灰', hex: '#D5DDE0', role: '配件點綴' }
-      ],
-      tip: '炎熱天氣適合輕盈的冷色系，利用灰藍與白色營造清爽感，搭配銀灰色細節，讓通勤造型更加俐落。'
-    }
-  },
-  date: {
-    cold: {
-      palette: [
-        { name: '莓果酒紅', hex: '#934B59', role: '主色調' },
-        { name: '暖奶茶色', hex: '#D6BCA6', role: '內搭襯色' },
-        { name: '香檳米白', hex: '#F3E8D8', role: '配件點綴' }
-      ],
-      tip: '寒冷天氣適合濃郁又溫暖的浪漫色系，以莓果酒紅營造氣質，再用奶茶色和香檳白柔化整體氛圍。'
-    },
-    cool: {
-      palette: [
-        { name: '溫柔霧霾粉', hex: '#E5B8C2', role: '主色調' },
-        { name: '靜謐海鹽灰', hex: '#B8C2C7', role: '下身平衡' },
-        { name: '珍珠米白', hex: '#FFFDF7', role: '配件點綴' }
-      ],
-      tip: '微涼天氣適合柔和的粉色系，霧霾粉搭配海鹽灰，呈現溫柔又不過於甜膩的約會氣質。'
-    },
-    warm: {
-      palette: [
-        { name: '粉玫瑰', hex: '#E8BFC1', role: '主色調' },
-        { name: '奶油白', hex: '#F1DFD0', role: '下身平衡' },
-        { name: '淡豆沙', hex: '#C99A9A', role: '配件點綴' }
-      ],
-      tip: '舒適的氣溫適合柔美的粉彩色，以粉玫瑰搭配奶油白，再用淡豆沙增加細節，營造溫柔浪漫的氛圍。'
-    },
-    hot: {
-      palette: [
-        { name: '淺珊瑚粉', hex: '#F2D9D5', role: '主色調' },
-        { name: '香草白', hex: '#F6EBDD', role: '下身平衡' },
-        { name: '淡藕紫', hex: '#D9C1C5', role: '配件點綴' }
-      ],
-      tip: '炎熱天氣適合輕透的粉彩色，淺珊瑚粉搭配香草白，加入淡藕紫點綴，讓約會造型清新又甜美。'
-    }
-  },
-  hangout: {
-    cold: {
-      palette: [
-        { name: '楓糖橘棕', hex: '#BD7954', role: '主色調' },
-        { name: '奶油燕麥', hex: '#F0E5D5', role: '下身平衡' },
-        { name: '森林墨綠', hex: '#506C5B', role: '配件點綴' }
-      ],
-      tip: '寒冷天氣適合有活力的暖色搭配，以楓糖橘棕帶出熱情，再用燕麥色和森林綠平衡，適合輕鬆出遊。'
-    },
-    cool: {
-      palette: [
-        { name: '牛仔霧藍', hex: '#8DAFC2', role: '主色調' },
-        { name: '奶油黃', hex: '#F2E2A9', role: '下身平衡' },
-        { name: '淺卡其', hex: '#C5B49B', role: '配件點綴' }
-      ],
-      tip: '微涼天氣適合輕快的藍黃色系，霧藍搭配奶油黃，增添青春活力，又不會顯得過於鮮豔。'
-    },
-    warm: {
-      palette: [
-        { name: '幸運草薄荷綠', hex: '#A5D696', role: '主色調' },
-        { name: '奶油亞麻白', hex: '#FAF4E8', role: '下身平衡' },
-        { name: '淺木蜜桃駝', hex: '#DFBD99', role: '配件點綴' }
-      ],
-      tip: '溫暖天氣適合清新自然的色彩，薄荷綠搭配奶油白，再加入蜜桃駝色，讓出遊造型顯得輕鬆有朝氣。'
-    },
-    hot: {
-      palette: [
-        { name: '蘇打薄荷藍', hex: '#8CCCE0', role: '主色調' },
-        { name: '純淨雲朵白', hex: '#FFFFFF', role: '下身平衡' },
-        { name: '檸檬奶黃', hex: '#F3E7A5', role: '配件點綴' }
-      ],
-      tip: '炎熱天氣適合明亮清透的顏色，以薄荷藍與雲朵白為主，再用檸檬奶黃增添活力，非常適合夏日出遊。'
-    }
-  },
-  chill: {
-    cold: {
-      palette: [
-        { name: '可可奶茶棕', hex: '#987B6B', role: '主色調' },
-        { name: '燕麥奶白', hex: '#F2E8DB', role: '下身平衡' },
-        { name: '灰調藕紫', hex: '#B7A1AC', role: '配件點綴' }
-      ],
-      tip: '寒冷天氣適合溫暖柔軟的色系，可可棕搭配燕麥白，再以藕紫點綴，營造舒適放鬆的居家氛圍。'
-    },
-    cool: {
-      palette: [
-        { name: '奶霜灰紫', hex: '#C3B8CE', role: '主色調' },
-        { name: '柔霧米白', hex: '#F5F0E9', role: '下身平衡' },
-        { name: '灰粉棕', hex: '#B99FA0', role: '配件點綴' }
-      ],
-      tip: '微涼天氣適合低飽和的柔和色彩，灰紫搭配米白，帶來安靜、溫柔又舒服的居家感。'
-    },
-    warm: {
-      palette: [
-        { name: '奶油杏黃', hex: '#EBD6A8', role: '主色調' },
-        { name: '柔霧白', hex: '#FAF7F0', role: '下身平衡' },
-        { name: '淺燕麥灰', hex: '#C9C0B3', role: '配件點綴' }
-      ],
-      tip: '舒適的氣溫適合溫柔明亮的配色，奶油杏黃搭配柔霧白，讓日常居家時光也充滿療癒感。'
-    },
-    hot: {
-      palette: [
-        { name: '冰沙薄荷綠', hex: '#B8DCD0', role: '主色調' },
-        { name: '雲朵白', hex: '#FFFFFF', role: '下身平衡' },
-        { name: '淡水藍', hex: '#B9D8E5', role: '配件點綴' }
-      ],
-      tip: '炎熱天氣適合清涼淡雅的色彩，薄荷綠搭配雲朵白，再以淡水藍點綴，讓整體感覺更加輕盈自在。'
-    }
-  }
+type Swatch = { name: string; hex: string };
+
+const COLOR_POOLS = {
+  // 暖色系（秋冬感、溫柔、氣色好）
+  warm: [
+    { name: '美拉德焦糖棕', hex: '#A67541' },
+    { name: '暖駝色', hex: '#946F43' },
+    { name: '可可棕', hex: '#765436' },
+    { name: '磚土色', hex: '#A4643E' },
+    { name: '芥末棕黃', hex: '#AB803B' },
+    { name: '楓糖橘棕', hex: '#BD7954' },
+    { name: '蜜糖棕', hex: '#C19663' },
+    { name: '杏桃裸', hex: '#D39B73' },
+    { name: '沙漠黃棕', hex: '#C3A876' },
+    { name: '莓果酒紅', hex: '#934B59' },
+    { name: '橄欖暖綠', hex: '#A4A074' }
+  ] as Swatch[],
+
+  // 冷色系（春夏感、清透、高級感）
+  cool: [
+    { name: '霧感灰藍', hex: '#8299AA' },
+    { name: '冰川灰藍', hex: '#A9C8D6' },
+    { name: '牛仔霧藍', hex: '#8DAFC2' },
+    { name: '鼠尾草灰綠', hex: '#999D8E' },
+    { name: '冰沙薄荷綠', hex: '#B8DCD0' },
+    { name: '松石深綠', hex: '#41504A' },
+    { name: '灰紫裸', hex: '#ABA0A6' },
+    { name: '奶霜灰紫', hex: '#C3B8CE' },
+    { name: '冷灰褐', hex: '#867870' },
+    { name: '深鈦灰', hex: '#635C56' },
+    { name: '蘇打薄荷藍', hex: '#8CCCE0' }
+  ] as Swatch[],
+
+  // 中性百搭色（內搭、下身平衡，幾乎跟誰都能搭）
+  neutral: [
+    { name: '燕麥暖奶白', hex: '#F5ECE2' },
+    { name: '珍珠米白', hex: '#F5F0E7' },
+    { name: '奶油亞麻白', hex: '#FAF4E8' },
+    { name: '純淨雲朵白', hex: '#FFFFFF' },
+    { name: '冷灰米', hex: '#CFC5BC' },
+    { name: '霧灰卡其', hex: '#C3B5A8' },
+    { name: '暖米色', hex: '#DECBB0' },
+    { name: '燕麥卡其', hex: '#CBB18B' },
+    { name: '淺灰褐', hex: '#B8AA9B' },
+    { name: '煙灰棕', hex: '#B0A095' }
+  ] as Swatch[],
+
+  // 配件點綴色（包包、鞋款、圍巾、飾品小亮點）
+  accent: [
+    { name: '復古酒紅', hex: '#803F4B' },
+    { name: '森林墨綠', hex: '#506C5B' },
+    { name: '深咖棕', hex: '#4A3A31' },
+    { name: '炭黑棕', hex: '#2E2B29' },
+    { name: '奶油黃', hex: '#F2E2A9' },
+    { name: '淡豆沙', hex: '#C99A9A' },
+    { name: '冷灰紫棕', hex: '#736560' },
+    { name: '淡藕紫', hex: '#D9C1C5' },
+    { name: '淺木蜜桃駝', hex: '#DFBD99' },
+    { name: '檸檬奶黃', hex: '#F3E7A5' }
+  ] as Swatch[]
+};
+
+// 小工具：從陣列中隨機挑 1 個不重複的顏色
+const pickRandom = (pool: Swatch[], excludeNames: string[] = []): Swatch => {
+  const candidates = pool.filter(c => !excludeNames.includes(c.name));
+  const list = candidates.length > 0 ? candidates : pool;
+  return list[Math.floor(Math.random() * list.length)];
+};
+
+// 根據場合與溫度，動態產生一組 3 色穿搭靈感
+const generateRandomOutfit = (occ: OccasionKey, temp: TempKey): Outfit => {
+  const preferTone = TEMPS.find(t => t.val === temp)?.preferTone || '暖色調';
+  const isWarm = preferTone === '暖色調';
+
+  // 1. 決定「主色調」池子：冷天優先暖色、熱天優先冷色
+  const mainPool = isWarm ? COLOR_POOLS.warm : COLOR_POOLS.cool;
+  const main = pickRandom(mainPool);
+
+  // 2. 「內搭／下身平衡色」統一從中性百搭池挑，確保穿搭絕對不會太花或翻車
+  const base = pickRandom(COLOR_POOLS.neutral, [main.name]);
+
+  // 3. 「配件點綴色」從點綴池隨機挑（排除前兩色）
+  const acc = pickRandom(COLOR_POOLS.accent, [main.name, base.name]);
+
+  // 4. 根據場合加上對應的穿搭小語
+  const occTipMap: Record<OccasionKey, string> = {
+    work: `以「${main.name}」展現俐落專業感，搭配「${base.name}」平衡視覺，最後用「${acc.name}」點綴細節，通勤也能很有質感。`,
+    date: `「${main.name}」與「${base.name}」的組合溫柔又有層次，加入一抹「${acc.name}」配件，讓約會氛圍剛剛好。`,
+    hangout: `輕快有活力的出遊搭配！用「${main.name}」當作視覺重點，搭配「${base.name}」與「${acc.name}」，怎麼拍照都上相。`,
+    chill: `主打零壓力的鬆弛感，以柔和的「${main.name}」與「${base.name}」為主，點綴「${acc.name}」，在家或樓下買咖啡都自在。`,
+    daily: `沒有特別目的地的隨興穿搭，以「${main.name}」搭配「${base.name}」，點綴「${acc.name}」，出門走走或晃一整天都輕鬆自在。`
+  };
+
+  return {
+    palette: [
+      { ...main, role: '主色調' },
+      { ...base, role: '內搭平衡' },
+      { ...acc, role: '配件點綴' }
+    ],
+    tip: occTipMap[occ]
+  };
 };
 
 // ==============================
@@ -254,8 +293,22 @@ export const DailyOmikuji = ({
   onGoAdd: () => void;
 }) => {
   const [stage, setStage] = useState<'closed' | 'select' | 'shake' | 'paper'>('closed');
-  const [occ, setOcc] = useState<OccasionKey>('work');
-  const [temp, setTemp] = useState<TempKey>('cool');
+  const [occ, setOcc] = useState<OccasionKey | null>(null);
+  const [vibe, setVibe] = useState<VibeKey | null>(null);
+  const [showVibe, setShowVibe] = useState(false); // 點選「今天要去哪裡」後才展開
+  const [temp, setTemp] = useState<TempKey | null>(null);
+
+  const resetSelection = () => {
+    setOcc(null);
+    setVibe(null);
+    setTemp(null);
+  };
+
+  const handleSelectOcc = (nextOcc: OccasionKey) => {
+    setOcc(nextOcc);
+    setVibe(null);
+  };
+
   const [stickNum, setStickNum] = useState('第壹番');
   const [result, setResult] = useState<{
     luck: string;
@@ -314,6 +367,7 @@ export const DailyOmikuji = ({
   };
 
   const handleDraw = () => {
+    if (!occ || !vibe || !temp) return;
     clearAllTimers();
     setStage('shake');
     shakeAnim.setValue(0);
@@ -337,17 +391,23 @@ export const DailyOmikuji = ({
 
     const t2 = setTimeout(() => {
       const luckObj = LUCKS[Math.floor(Math.random() * LUCKS.length)];
+      const poemPool = VIBE_POEMS[vibe];
+      const randomPoem = poemPool[Math.floor(Math.random() * poemPool.length)];
+
       const occLabel = OCCASIONS.find(o => o.val === occ)?.label;
+      const vibeLabel = OCCASION_VIBES[occ].find(v => v.val === vibe)?.label;
       const tempLabel = TEMPS.find(t => t.val === temp)?.label;
+
       const picked = ['口紅', '腮紅', '粉底液', '眼影盤']
         .map(cat => pickBest(cat))
         .filter((x): x is Product => Boolean(x))
         .slice(0, 3);
 
       setResult({
-        ...luckObj,
-        contextTag: `${occLabel} / ${tempLabel}`,
-        outfit: OUTFITS[occ][temp],
+        luck: luckObj.luck,
+        poem: randomPoem,
+        contextTag: `${occLabel}・${vibeLabel} / ${tempLabel}`,
+        outfit: generateRandomOutfit(occ, temp),
         makeup: picked
       });
       setStage('paper');
@@ -361,13 +421,17 @@ export const DailyOmikuji = ({
   const sparkTranslateY = glowAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -14] });
   const boxRotate = shakeAnim.interpolate({ inputRange: [-1, 1], outputRange: ['-12deg', '12deg'] });
   const boxY = shakeAnim.interpolate({ inputRange: [-1, 0, 1], outputRange: [-10, 0, 2] });
-
+  const canDraw = Boolean(occ && vibe && temp);
+  
   return (
     <>
       <Pressable
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
-        onPress={() => setStage('select')}
+        onPress={() => {
+          resetSelection();
+          setStage('select');
+        }}
         style={om.eggBtn}
       >
         <Animated.View
@@ -499,6 +563,7 @@ export const DailyOmikuji = ({
         animationType="fade"
         onRequestClose={() => {
           clearAllTimers();
+          resetSelection();
           setStage('closed');
         }}
       >
@@ -514,16 +579,40 @@ export const DailyOmikuji = ({
 
               <Text style={om.sectionLabel}>今天要去哪裡</Text>
               <View style={om.chipGroup}>
-                {OCCASIONS.map(o => (
-                  <Pressable
-                    key={o.val}
-                    onPress={() => setOcc(o.val)}
-                    style={[om.chip, occ === o.val && om.chipActive]}
-                  >
-                    <Text style={[om.chipTxt, occ === o.val && om.chipTxtActive]}>{o.label}</Text>
-                  </Pressable>
-                ))}
+                {OCCASIONS.map((o, idx) => {
+                  const isFullWidth = OCCASIONS.length % 2 === 1 && idx === OCCASIONS.length - 1;
+                  return (
+                    <Pressable
+                      key={o.val}
+                      onPress={() => handleSelectOcc(o.val)}
+                      style={[
+                        om.chip,
+                        isFullWidth && { width: '100%' },
+                        occ === o.val && om.chipActive
+                      ]}
+                    >
+                      <Text style={[om.chipTxt, occ === o.val && om.chipTxtActive]}>{o.label}</Text>
+                    </Pressable>
+                  );
+                })}
               </View>
+
+              {occ && (
+                <>
+                  <Text style={om.sectionLabel}>今天的氛圍是？</Text>
+                  <View style={om.chipGroup}>
+                    {OCCASION_VIBES[occ].map(v => (
+                      <Pressable
+                        key={v.val}
+                        onPress={() => setVibe(v.val)}
+                        style={[om.chip, vibe === v.val && om.chipActive]}
+                      >
+                        <Text style={[om.chipTxt, vibe === v.val && om.chipTxtActive]}>{v.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
 
               <Text style={om.sectionLabel}>今天體感溫度</Text>
               <View style={om.chipGroup}>
@@ -538,7 +627,11 @@ export const DailyOmikuji = ({
                 ))}
               </View>
 
-              <Pressable onPress={handleDraw} style={om.confirmBtn}>
+              <Pressable
+                onPress={handleDraw}
+                disabled={!canDraw}
+                style={[om.confirmBtn, !canDraw && { opacity: 0.4 }]}
+              >
                 <Text style={om.confirmBtnTxt}>開始求籤</Text>
               </Pressable>
             </View>
@@ -655,10 +748,10 @@ export const DailyOmikuji = ({
               ) : (
                 <Pressable
                   onPress={() => {
-                    setStage('closed');
-                    onGoAdd();
+                    resetSelection();
+                    setStage('select');
                   }}
-                  style={om.emptyMakeup}
+                  style={om.btnSub}
                 >
                   <Text
                     style={{
