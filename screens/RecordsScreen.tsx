@@ -127,6 +127,31 @@ export const RecordsScreen: React.FC<Props> = ({
     );
   });
 
+  // 從現有社群貼文自動統計「熱門搜尋」（最多顯示前 6 個）
+  const trendingKeywords = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const addCount = (word?: string) => {
+      const w = String(word || '').trim();
+      if (!w) return;
+      counts[w] = (counts[w] || 0) + 1;
+    };
+
+    posts.forEach((p) => {
+      addCount(p.brand);
+      p.tags?.forEach((t) => addCount(t));
+    });
+
+    const sorted = Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([word]) => word);
+
+    // 如果雲端還沒有貼文，先顯示預設熱門詞
+    return sorted.length > 0
+      ? sorted
+      : ['口紅', '持妝', '不卡粉', '防曬', '保濕', '霧面'];
+  }, [posts]);
+
   const openCommunityForm = () => {
     if (!products.length) {
       return Alert.alert('化妝櫃還是空的喔', '請先新增至少一件商品，才能選擇商品發表實測評論！', [
@@ -390,6 +415,31 @@ export const RecordsScreen: React.FC<Props> = ({
             onChangeText={setCommSearch}
             placeholder="搜尋品牌、品名、標籤或心得..."
           />
+
+          {/* 熱門搜尋列（沒輸入關鍵字時顯示） */}
+          {!commSearch.trim() && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 8 }}>
+              <Text style={[s.sub, { fontWeight: '600', color: HEISEI.colors.ink }]}>熱門</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {trendingKeywords.map((kw) => (
+                  <Pressable
+                    key={kw}
+                    onPress={() => setCommSearch(kw)}
+                    style={{
+                      backgroundColor: '#F3ECE0',
+                      borderRadius: 10,
+                      paddingVertical: 5,
+                      paddingHorizontal: 11,
+                      marginRight: 7,
+                    }}
+                  >
+                    <Text style={[s.pillTxt, { color: HEISEI.colors.text }]}>{kw}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+          
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
             {['全部', ...categories].map((cat) => (
               <Pressable

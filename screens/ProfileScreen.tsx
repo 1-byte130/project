@@ -35,6 +35,8 @@ type Props = {
   unlockedCount: number;
   lv: number;
   lvTitle: string;
+  googleDisabled: boolean;
+  onGoogleLogin: () => void;
 };
 
 export const ProfileScreen: React.FC<Props> = ({
@@ -56,9 +58,10 @@ export const ProfileScreen: React.FC<Props> = ({
   unlockedCount,
   lv,
   lvTitle,
+  googleDisabled, // <-- 補上這行
+  onGoogleLogin,  // <-- 補上這行
 }) => {
   const [showWifiPass, setShowWifiPass] = useState(false);
-
   return (
     <>
       {/* 智慧收納盒 Wi-Fi 獨立設定區（登入前後皆可設定） */}
@@ -162,7 +165,8 @@ export const ProfileScreen: React.FC<Props> = ({
           <CandyButton
             tone="pink"
             label="透過 Google 帳號繼續"
-            onPress={() => onLogin('Google')}
+            disabled={googleDisabled}
+            onPress={onGoogleLogin}
           />
           <Pressable
             onPress={() => setAuth((a) => ({ ...a, isReg: !a.isReg }))}
