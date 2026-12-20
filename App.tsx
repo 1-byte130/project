@@ -28,6 +28,7 @@ import {
   getDaysLeft,
   getTodayStr,
   HEISEI,
+  isProductExpired,
   Product,
   Tab,
 } from './theme';
@@ -64,6 +65,12 @@ const firebaseConfig = {
 const firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 const rtdb = getDatabase(firebaseApp);
 
+const getYesterdayStr = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const formatDateStr = (y: number, m: number, d: number) =>
   `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
@@ -73,8 +80,6 @@ const normalizeZone = (zoneStr?: string): string => {
   const num = parseInt(s.replace(/\D/g, ''), 10);
   return num >= 1 && num <= 20 ? `${num}區` : '1區';
 };
-
-const isProductExpired = (p: AppProduct) => (p.expiry ? getDaysLeft(p.expiry) < 0 : false);
 
 const pruneUsageLogs = (logs: Record<string, string[]>) => {
   const cutoff = new Date();
@@ -91,7 +96,6 @@ const blankProduct = (cat = '口紅'): Omit<AppProduct, 'id' | 'createdAt'> => (
   brand: '',
   name: '',
   category: cat,
-  tone: '暖色調',
   zone: '1區',
   expiry: '',
   photo: '',
@@ -238,16 +242,16 @@ export default function App() {
   const checked = lastCheckInDate === getTodayStr();
   const todayStr = getTodayStr();
 
-  // 左右滑動切換子分頁手勢
+  // 左右滑動切換子分頁手勢（已提高門檻，避免跟橫向 ScrollView 打架）
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const swipeResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponderCapture: (_, g) =>
-        Math.abs(g.dx) > 15 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+        Math.abs(g.dx) > 25 && Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
       onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dx) > 15 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+        Math.abs(g.dx) > 25 && Math.abs(g.dx) > Math.abs(g.dy) * 1.8,
       onPanResponderTerminationRequest: () => false,
       onPanResponderRelease: (_, g) => {
         if (Math.abs(g.dx) < 35) return;
@@ -692,10 +696,11 @@ export default function App() {
                     }}
                     onCheckIn={() => {
                       if (checked) return showToast('今天已經簽到過囉');
+                      const isConsecutive = lastCheckInDate === getYesterdayStr();
                       setLastCheckInDate(getTodayStr());
                       setBonus((v) => v + 20);
-                      setStreak((prev) => prev + 1);
-                      showToast('收到 +20 EXP，明天見！');
+                      setStreak((prev) => (isConsecutive ? prev + 1 : 1));
+                      showToast(isConsecutive ? '連續簽到 +20 EXP，明天見！' : '收到 +20 EXP，明天見！');
                     }}
                     onNavigateTab={(nextTab, subProd) => {
                       if (subProd) setSub((v) => ({ ...v, prod: subProd }));
@@ -951,17 +956,6 @@ export default function App() {
                   </Pressable>
                 ))}
               </ScrollView>
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                {(['暖色調', '冷色調'] as const).map((t) => (
-                  <Pressable
-                    key={t}
-                    onPress={() => setForm({ ...form, tone: t })}
-                    style={[s.chip, form.tone === t && s.chipOn]}
-                  >
-                    <Text style={[s.pillTxt, form.tone === t && { color: '#FFFFFF' }]}>{t}</Text>
-                  </Pressable>
-                ))}
-              </View>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 8 }}>
                 <Pressable
                   onPress={() => {
@@ -1280,7 +1274,6 @@ export default function App() {
                   {(
                     [
                       ['分類', detail.category],
-                      ['色調', detail.tone],
                       ['效期', detail.expiry || '無期限'],
                       ['狀態', detail.status === 'finished' ? '已空瓶' : '使用中'],
                       ['累計使用', `${detail.useCount || 0} 次`],
@@ -1318,7 +1311,7 @@ export default function App() {
                     tone="melon"
                     label="空瓶 +30EXP"
                     onPress={() => {
-                      setProducts((v) =>
+                      updateProductsWithSync((v) =>
                         v.map((x) => (x.id === detail.id ? { ...x, status: 'finished' } : x))
                       );
                       handleCloseDetail();
@@ -1330,7 +1323,7 @@ export default function App() {
                     tone="pink"
                     label="刪除"
                     onPress={() => {
-                      setProducts((v) => v.filter((x) => x.id !== detail.id));
+                      updateProductsWithSync((v) => v.filter((x) => x.id !== detail.id));
                       handleCloseDetail();
                       showToast('已刪除商品');
                     }}
@@ -1370,7 +1363,7 @@ export default function App() {
               style={{ marginTop: 14 }}
               onPress={() => {
                 if (reviewTarget) {
-                  setProducts((v) =>
+                  updateProductsWithSync((v) =>
                     v.map((p) =>
                       p.id === reviewTarget.id
                         ? { ...p, rating: localReview.rating, review: localReview.text }

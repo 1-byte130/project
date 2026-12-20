@@ -7,8 +7,8 @@ export interface Product {
   brand: string;
   name: string;
   category: string;
-  tone: '暖色調' | '冷色調';
- zone: string;
+  tone?: '暖色調' | '冷色調';
+  zone: string;
   expiry: string;
   photo: string;
   notes: string;
@@ -87,11 +87,11 @@ export const TONE_BG: Record<Tone, string> = {
 
 export const CAT_TONES: Tone[] = ['cream', 'melon', 'pink', 'lilac', 'sky', 'peach'];
 export const DEFAULT_CATEGORIES = ['口紅', '粉底液', '腮紅', '眼影盤', '保養品', '防曬'];
-export const PERSONA_OPTIONS = ['混肌代表', '乾肌代表', '油肌代表', '敏感肌', '中性肌'];
+export const PERSONA_OPTIONS = ['混肌', '乾肌', '油肌', '敏感肌', '中性肌'];
 export const REVIEW_TAGS = ['顯色度佳', '持妝不暗沉', '輕薄服貼', '滋潤不乾', '高CP值', '回購必收', '包裝可愛', '雷品避開'];
 
 export const COMMUNITY_API_URL =
-  'https://script.google.com/macros/s/AKfycbw1vhOcr6YO_UwRgKE6e5gi99cnM2QmhKAn5ZC6-jMasJILZukmAJ5NAKHdYUOkGvR98w/exec'; // 請保留你原本的 URL
+  'https://script.google.com/macros/s/AKfycbw1vhOcr6YO_UwRgKE6e5gi99cnM2QmhKAn5ZC6-jMasJILZukmAJ5NAKHdYUOkGvR98w/exec';
 
 export const getTodayStr = () => {
   const d = new Date();

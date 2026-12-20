@@ -53,7 +53,7 @@ const ProductRowCard = ({ p, onPress }: { p: AppProduct; onPress: (p: AppProduct
       <View style={{ flex: 1 }}>
         <Text style={s.sub}>{p.brand} / {p.zone}</Text>
         <Text style={s.title}>{p.name}</Text>
-        <Text style={s.sub}>{p.category} / {p.tone} · 已用 {p.useCount || 0} 次</Text>
+        <Text style={s.sub}>{p.category} · 已用 {p.useCount || 0} 次</Text>
       </View>
       <View style={[s.statusPill, getDaysLeft(p.expiry) <= 30 && { backgroundColor: HEISEI.colors.pink }]}>
         <Text style={s.pillTxt}>{p.expiry || '無期限'}</Text>

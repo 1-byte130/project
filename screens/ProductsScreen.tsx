@@ -362,7 +362,7 @@ export const ProductsScreen: React.FC<Props> = ({
                     <View
                       style={[
                         s.prodInitialBox,
-                        { backgroundColor: p.tone === '冷色調' ? HEISEI.colors.lilac : HEISEI.colors.melon },
+                        { backgroundColor: HEISEI.colors.melon },
                       ]}
                     >
                       <Text style={s.title}>{p.brand.slice(0, 2).toUpperCase() || 'HR'}</Text>
